@@ -1,9 +1,14 @@
 import React, { useState } from 'react';
-import type { Archetype, CareerMode, Playstyle, Position, UnitSystem } from '../types/game';
-import { getStarterLeaguesPreview, PLAYSTYLES, type CreateCareerConfig } from '../data/worldGenerator';
+import type { Archetype, CareerMode, PlayerAttributes, Playstyle, Position, UnitSystem } from '../types/game';
+import {
+  generateStartingPlayerAttributes,
+  getStarterLeaguesPreview,
+  PLAYSTYLES,
+  type CreateCareerConfig,
+} from '../data/worldGenerator';
 import { RECOGNIZED_NATIONALITIES } from '../data/nationalities';
 import { generatePlayerName } from '../data/playerNames';
-import { formatHeight, formatWeight, pick, randInt } from '../utils/helpers';
+import { calculateOvr, clamp, formatHeight, formatWeight, pick, randInt } from '../utils/helpers';
 import { SAVE_SLOTS, type SaveSlotId, type SaveSlotSummary } from '../utils/saveManager';
 import { Briefcase, Play, Save, Shield, Shuffle, Sparkles, Trash2, Trophy, UserCheck } from 'lucide-react';
 
@@ -64,6 +69,10 @@ export const CareerWizard: React.FC<CareerWizardProps> = ({
   const [customPrimaryColor, setCustomPrimaryColor] = useState<string>('#10b981');
   const [customSecondaryColor, setCustomSecondaryColor] = useState<string>('#0f172a');
   const [customStadium, setCustomStadium] = useState<string>('');
+  const [statsStep, setStatsStep] = useState<boolean>(false);
+  const [baseStats, setBaseStats] = useState<PlayerAttributes | null>(null);
+  const [customStats, setCustomStats] = useState<PlayerAttributes | null>(null);
+  const [ovrCap, setOvrCap] = useState<number>(60);
 
   const leaguePreviews = getStarterLeaguesPreview();
   const maxAllowedClubRep = managerReputation;
@@ -140,6 +149,17 @@ export const CareerWizard: React.FC<CareerWizardProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (careerMode === 'PLAYER' && !statsStep) {
+      const maxCap = age <= 17 ? 60 : age <= 20 ? 65 : 100;
+      const cap = clamp(Math.round(startingOvr), 45, maxCap);
+      const gen = generateStartingPlayerAttributes(position, archetype, cap, cap, heightCm, weightKg);
+      setBaseStats(gen.attributes);
+      setCustomStats({ ...gen.attributes });
+      setOvrCap(cap);
+      setStatsStep(true);
+      return;
+    }
+
     onStartNew(
       {
         mode: careerMode,
@@ -158,6 +178,7 @@ export const CareerWizard: React.FC<CareerWizardProps> = ({
         startingLeagueId: selectedLeagueGroup?.league.id,
         startingClubIndex: resolvedClubIdx,
         managerReputation,
+        customAttributes: careerMode === 'PLAYER' && customStats ? customStats : undefined,
         customClub:
           useCustomClub && customClubName.trim()
             ? {
@@ -172,6 +193,146 @@ export const CareerWizard: React.FC<CareerWizardProps> = ({
       targetSlot
     );
   };
+
+  if (statsStep && customStats && baseStats) {
+    const statLabels: { key: keyof PlayerAttributes; label: string; desc: string }[] =
+      position === 'GK'
+        ? [
+            { key: 'pac', label: 'PAC (Pace)', desc: 'Rushing out & sweeper-keeper speed' },
+            { key: 'sho', label: 'REF (Reflexes)', desc: 'Shot-stopping reactions & diving' },
+            { key: 'pas', label: 'KIC (Kicking)', desc: 'Goal kicks & long distribution' },
+            { key: 'dri', label: 'HAN (Handling)', desc: 'Catching crosses & ball security' },
+            { key: 'def', label: 'POS (Positioning)', desc: 'Angle coverage & 1v1 positioning' },
+            { key: 'phy', label: 'PHY (Physical)', desc: 'Aerial command & strength' },
+          ]
+        : [
+            { key: 'pac', label: 'PAC (Pace)', desc: 'Acceleration & top sprint speed' },
+            { key: 'sho', label: 'SHO (Shooting)', desc: 'Finishing, shot power & volleys' },
+            { key: 'pas', label: 'PAS (Passing)', desc: 'Vision, crossing & through balls' },
+            { key: 'dri', label: 'DRI (Dribbling)', desc: 'Agility, ball control & 1v1s' },
+            { key: 'def', label: 'DEF (Defending)', desc: 'Tackling, marking & interceptions' },
+            { key: 'phy', label: 'PHY (Physical)', desc: 'Stamina, strength & jumping' },
+          ];
+
+    const bonusPool = 6;
+    const totalBase =
+      baseStats.pac + baseStats.sho + baseStats.pas + baseStats.dri + baseStats.def + baseStats.phy;
+    const totalCurrent =
+      customStats.pac + customStats.sho + customStats.pas + customStats.dri + customStats.def + customStats.phy;
+    const pointsRemaining = totalBase + bonusPool - totalCurrent;
+    const liveOvr = calculateOvr(position, customStats);
+
+    return (
+      <div className="min-h-screen bg-[#060913] text-slate-100 flex items-center justify-center p-4 md:p-8">
+        <form
+          onSubmit={handleSubmit}
+          className="w-full max-w-3xl rounded-2xl border border-emerald-500/40 bg-slate-900/95 p-6 md:p-8 shadow-2xl space-y-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+            <div>
+              <div className="text-xs font-black uppercase tracking-wider text-emerald-400">
+                Pre-Season Medical &amp; Attribute Allocation
+              </div>
+              <h2 className="text-2xl font-black text-white mt-1">
+                Customize {playerName}&apos;s Starting Stats
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {position} • {archetype} • Age {age} • Distribute bonus points or reallocate from other stats.
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-center">
+                <div className="text-[10px] uppercase font-bold text-slate-400">Points Left</div>
+                <div className="text-xl font-black text-amber-300">{pointsRemaining}</div>
+              </div>
+              <div className="px-3.5 py-2 rounded-xl bg-slate-950 border border-emerald-500/40 text-center">
+                <div className="text-[10px] uppercase font-bold text-slate-400">Starting OVR</div>
+                <div className="text-xl font-black text-emerald-400">
+                  {liveOvr} <span className="text-xs text-slate-500">/ {ovrCap}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {statLabels.map(({ key, label, desc }) => {
+              const val = customStats[key];
+              const minVal = Math.max(35, baseStats[key] - 8);
+              const nextPlusOvr = calculateOvr(position, { ...customStats, [key]: val + 1 });
+              const canInc = pointsRemaining > 0 && val < 99 && nextPlusOvr <= ovrCap;
+              const canDec = val > minVal;
+              return (
+                <div
+                  key={key}
+                  className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-white">{label}</div>
+                    <div className="text-[11px] text-slate-400">{desc}</div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!canDec}
+                      onClick={() =>
+                        setCustomStats((prev) => (prev ? { ...prev, [key]: prev[key] - 1 } : prev))
+                      }
+                      className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-white font-black text-sm cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      -
+                    </button>
+                    <span className="w-9 text-center font-black text-lg text-emerald-300 tabular-nums">
+                      {val}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!canInc}
+                      title={
+                        nextPlusOvr > ovrCap
+                          ? `Increasing would exceed starting OVR cap (${ovrCap})`
+                          : undefined
+                      }
+                      onClick={() =>
+                        setCustomStats((prev) => (prev ? { ...prev, [key]: prev[key] + 1 } : prev))
+                      }
+                      className="w-8 h-8 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 disabled:opacity-35 text-emerald-300 font-black text-sm cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStatsStep(false)}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs cursor-pointer"
+              >
+                ← Back to Setup
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomStats({ ...baseStats })}
+                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs cursor-pointer"
+              >
+                Reset Stats
+              </button>
+            </div>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20 cursor-pointer"
+            >
+              <Shield className="w-4 h-4" /> Confirm Stats &amp; Start Career (Slot {targetSlot})
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#060913] text-slate-100 flex flex-col items-center justify-center p-4 md:p-8">

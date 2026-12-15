@@ -1431,6 +1431,7 @@ export interface CreateCareerConfig {
   startingLeagueId?: string;
   startingClubIndex?: number;
   managerReputation?: number;
+  customAttributes?: PlayerAttributes;
   customClub?: {
     name: string;
     shortName: string;
@@ -1563,6 +1564,105 @@ export function generateBoardObjective(club: Club, league?: League): BoardObject
   };
 }
 
+export function generateStartingPlayerAttributes(
+  position: Position,
+  archetype: Archetype,
+  baseOvr: number,
+  maxCap: number,
+  heightCm = 178,
+  weightKg = 74
+): { attributes: PlayerAttributes; detailed: DetailedAttributes; ovr: number } {
+  const { attributes: rawAttr, detailed } = generateDetailedAttributes(position, baseOvr, heightCm, weightKg);
+  const attr = { ...rawAttr };
+  switch (archetype) {
+    case 'Shot-Stopping':
+      attr.sho = clamp(attr.sho + 5, 40, 95);
+      attr.def = clamp(attr.def + 3, 40, 95);
+      break;
+    case 'Ball-Playing':
+      attr.pas = clamp(attr.pas + 5, 40, 95);
+      attr.dri = clamp(attr.dri + 3, 40, 95);
+      break;
+    case 'Hybrid':
+      attr.pac = clamp(attr.pac + 3, 40, 95);
+      attr.pas = clamp(attr.pas + 2, 40, 95);
+      attr.dri = clamp(attr.dri + 2, 40, 95);
+      break;
+    case 'Defensive':
+      attr.def = clamp(attr.def + 5, 40, 95);
+      attr.phy = clamp(attr.phy + 3, 40, 95);
+      break;
+    case 'Balanced':
+      attr.pas = clamp(attr.pas + 2, 40, 95);
+      attr.dri = clamp(attr.dri + 2, 40, 95);
+      attr.phy = clamp(attr.phy + 2, 40, 95);
+      break;
+    case 'Falseback':
+      attr.pac = clamp(attr.pac + 4, 40, 95);
+      attr.pas = clamp(attr.pas + 4, 40, 95);
+      attr.dri = clamp(attr.dri + 3, 40, 95);
+      break;
+    case 'Stopper':
+      attr.def = clamp(attr.def + 5, 40, 95);
+      attr.phy = clamp(attr.phy + 5, 40, 95);
+      break;
+    case 'Deep-Lying Playmaker':
+      attr.pas = clamp(attr.pas + 6, 40, 95);
+      attr.dri = clamp(attr.dri + 3, 40, 95);
+      break;
+    case 'Playmaker':
+      attr.pas = clamp(attr.pas + 5, 40, 95);
+      attr.dri = clamp(attr.dri + 4, 40, 95);
+      break;
+    case 'Winger':
+      attr.pac = clamp(attr.pac + 5, 40, 95);
+      attr.dri = clamp(attr.dri + 4, 40, 95);
+      break;
+    case 'Second Striker':
+      attr.sho = clamp(attr.sho + 4, 40, 95);
+      attr.dri = clamp(attr.dri + 4, 40, 95);
+      break;
+    case 'Finisher':
+      attr.sho = clamp(attr.sho + 6, 40, 95);
+      attr.pac = clamp(attr.pac + 2, 40, 95);
+      break;
+    case 'False 9':
+      attr.pas = clamp(attr.pas + 5, 40, 95);
+      attr.dri = clamp(attr.dri + 5, 40, 95);
+      break;
+  }
+
+  let userOvr = calculateOvr(position, attr);
+  let guard = 0;
+  while (userOvr > maxCap && guard < 40) {
+    guard++;
+    attr.pac = clamp(attr.pac - 1, 30, 100);
+    attr.sho = clamp(attr.sho - 1, 25, 100);
+    attr.pas = clamp(attr.pas - 1, 30, 100);
+    attr.dri = clamp(attr.dri - 1, 30, 100);
+    attr.def = clamp(attr.def - 1, 25, 100);
+    attr.phy = clamp(attr.phy - 1, 35, 100);
+    (Object.keys(detailed) as (keyof DetailedAttributes)[]).forEach((k) => {
+      detailed[k] = clamp(detailed[k] - 1, 25, 100);
+    });
+    userOvr = calculateOvr(position, attr);
+  }
+  while (userOvr < baseOvr && guard < 60) {
+    guard++;
+    attr.pac = clamp(attr.pac + 1, 30, 99);
+    attr.sho = clamp(attr.sho + 1, 25, 99);
+    attr.pas = clamp(attr.pas + 1, 30, 99);
+    attr.dri = clamp(attr.dri + 1, 30, 99);
+    attr.def = clamp(attr.def + 1, 25, 99);
+    attr.phy = clamp(attr.phy + 1, 35, 99);
+    (Object.keys(detailed) as (keyof DetailedAttributes)[]).forEach((k) => {
+      detailed[k] = clamp(detailed[k] + 1, 25, 99);
+    });
+    userOvr = calculateOvr(position, attr);
+  }
+  return { attributes: attr, detailed, ovr: userOvr };
+}
+
 export function createNewWorld(config: CreateCareerConfig): WorldState {
   const clubs: Record<string, Club> = {};
   const players: Record<string, Player> = {};
@@ -1690,94 +1790,52 @@ export function createNewWorld(config: CreateCareerConfig): WorldState {
   const generatedPhys = generatePhysicalProfile(config.position, userNat);
   const userHeightCm = config.heightCm ? clamp(config.heightCm, 150, 200) : generatedPhys.heightCm;
   const userWeightKg = config.weightKg ? clamp(config.weightKg, 50, 100) : generatedPhys.weightKg;
-  const { attributes: rawAttr, detailed } = generateDetailedAttributes(config.position, baseAttrOvr, userHeightCm, userWeightKg);
-  const attr = { ...rawAttr };
-  switch (config.archetype) {
-    case 'Shot-Stopping':
-      attr.sho = clamp(attr.sho + 5, 40, 95);
-      attr.def = clamp(attr.def + 3, 40, 95);
-      break;
-    case 'Ball-Playing':
-      attr.pas = clamp(attr.pas + 5, 40, 95);
-      attr.dri = clamp(attr.dri + 3, 40, 95);
-      break;
-    case 'Hybrid':
-      attr.pac = clamp(attr.pac + 3, 40, 95);
-      attr.pas = clamp(attr.pas + 2, 40, 95);
-      attr.dri = clamp(attr.dri + 2, 40, 95);
-      break;
-    case 'Defensive':
-      attr.def = clamp(attr.def + 5, 40, 95);
-      attr.phy = clamp(attr.phy + 3, 40, 95);
-      break;
-    case 'Balanced':
-      attr.pas = clamp(attr.pas + 2, 40, 95);
-      attr.dri = clamp(attr.dri + 2, 40, 95);
-      attr.phy = clamp(attr.phy + 2, 40, 95);
-      break;
-    case 'Falseback':
-      attr.pac = clamp(attr.pac + 4, 40, 95);
-      attr.pas = clamp(attr.pas + 4, 40, 95);
-      attr.dri = clamp(attr.dri + 3, 40, 95);
-      break;
-    case 'Stopper':
-      attr.def = clamp(attr.def + 5, 40, 95);
-      attr.phy = clamp(attr.phy + 5, 40, 95);
-      break;
-    case 'Deep-Lying Playmaker':
-      attr.pas = clamp(attr.pas + 6, 40, 95);
-      attr.dri = clamp(attr.dri + 3, 40, 95);
-      break;
-    case 'Playmaker':
-      attr.pas = clamp(attr.pas + 5, 40, 95);
-      attr.dri = clamp(attr.dri + 4, 40, 95);
-      break;
-    case 'Winger':
-      attr.pac = clamp(attr.pac + 5, 40, 95);
-      attr.dri = clamp(attr.dri + 4, 40, 95);
-      break;
-    case 'Second Striker':
-      attr.sho = clamp(attr.sho + 4, 40, 95);
-      attr.dri = clamp(attr.dri + 4, 40, 95);
-      break;
-    case 'Finisher':
-      attr.sho = clamp(attr.sho + 6, 40, 95);
-      attr.pac = clamp(attr.pac + 2, 40, 95);
-      break;
-    case 'False 9':
-      attr.pas = clamp(attr.pas + 5, 40, 95);
-      attr.dri = clamp(attr.dri + 5, 40, 95);
-      break;
-  }
-
-  // Enforce age-based max starting OVR cap (and match targetStartOvr if explicitly chosen)
-  let userOvr = calculateOvr(config.position, attr);
   const desiredCap = targetStartOvr ?? maxStartingOvr;
-  let guard = 0;
-  while (userOvr > desiredCap && guard < 40) {
-    guard++;
-    attr.pac = clamp(attr.pac - 1, 30, 100);
-    attr.sho = clamp(attr.sho - 1, 25, 100);
-    attr.pas = clamp(attr.pas - 1, 30, 100);
-    attr.dri = clamp(attr.dri - 1, 30, 100);
-    attr.def = clamp(attr.def - 1, 25, 100);
-    attr.phy = clamp(attr.phy - 1, 35, 100);
-    (Object.keys(detailed) as (keyof DetailedAttributes)[]).forEach((k) => {
-      detailed[k] = clamp(detailed[k] - 1, 25, 100);
-    });
-    userOvr = calculateOvr(config.position, attr);
+  const generatedUser = generateStartingPlayerAttributes(
+    config.position,
+    config.archetype,
+    baseAttrOvr,
+    desiredCap,
+    userHeightCm,
+    userWeightKg
+  );
+  const attr = config.customAttributes
+    ? {
+        pac: clamp(config.customAttributes.pac, 30, 99),
+        sho: clamp(config.customAttributes.sho, 25, 99),
+        pas: clamp(config.customAttributes.pas, 30, 99),
+        dri: clamp(config.customAttributes.dri, 30, 99),
+        def: clamp(config.customAttributes.def, 25, 99),
+        phy: clamp(config.customAttributes.phy, 35, 99),
+      }
+    : generatedUser.attributes;
+  const detailed = generatedUser.detailed;
+  if (config.customAttributes) {
+    const avgDelta = Math.round(
+      ((attr.pac - generatedUser.attributes.pac) +
+        (attr.sho - generatedUser.attributes.sho) +
+        (attr.pas - generatedUser.attributes.pas) +
+        (attr.dri - generatedUser.attributes.dri) +
+        (attr.def - generatedUser.attributes.def) +
+        (attr.phy - generatedUser.attributes.phy)) /
+        6
+    );
+    if (avgDelta !== 0) {
+      (Object.keys(detailed) as (keyof DetailedAttributes)[]).forEach((k) => {
+        detailed[k] = clamp(detailed[k] + avgDelta, 25, 99);
+      });
+    }
   }
-  while (targetStartOvr !== undefined && userOvr < targetStartOvr && guard < 60) {
-    guard++;
-    attr.pac = clamp(attr.pac + 1, 30, 99);
-    attr.sho = clamp(attr.sho + 1, 25, 99);
-    attr.pas = clamp(attr.pas + 1, 30, 99);
-    attr.dri = clamp(attr.dri + 1, 30, 99);
-    attr.def = clamp(attr.def + 1, 25, 99);
-    attr.phy = clamp(attr.phy + 1, 35, 99);
-    (Object.keys(detailed) as (keyof DetailedAttributes)[]).forEach((k) => {
-      detailed[k] = clamp(detailed[k] + 1, 25, 99);
-    });
+  let userOvr = calculateOvr(config.position, attr);
+  let capGuard = 0;
+  while (userOvr > desiredCap && capGuard < 40) {
+    capGuard++;
+    attr.pac = clamp(attr.pac - 1, 30, 99);
+    attr.sho = clamp(attr.sho - 1, 25, 99);
+    attr.pas = clamp(attr.pas - 1, 30, 99);
+    attr.dri = clamp(attr.dri - 1, 30, 99);
+    attr.def = clamp(attr.def - 1, 25, 99);
+    attr.phy = clamp(attr.phy - 1, 35, 99);
     userOvr = calculateOvr(config.position, attr);
   }
   const isManagerMode = config.mode === 'MANAGER';
