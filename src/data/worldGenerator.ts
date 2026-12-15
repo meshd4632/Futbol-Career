@@ -663,9 +663,13 @@ export const SEASON_SCHEDULE = (() => {
     contSfWeek: contKoWeeks[3],
     contFinalWeek: contKoWeeks[4],
     contPlayoffDay: contKoDays[0],
+    contPlayoffLeg2Day: 245,
+    contR16Leg1Day: 260,
     contR16Day: contKoDays[1],
+    contQfLeg1Day: 281,
     contQfDay: contKoDays[2],
     contSfDay: contKoDays[3],
+    contSfLeg2Day: 315,
     contFinalDay: contKoDays[4],
     wcGroupDays,
     wcGroupWeeks,
@@ -1427,6 +1431,13 @@ export interface CreateCareerConfig {
   startingLeagueId?: string;
   startingClubIndex?: number;
   managerReputation?: number;
+  customClub?: {
+    name: string;
+    shortName: string;
+    primaryColor: string;
+    secondaryColor: string;
+    stadium: string;
+  };
 }
 
 export interface StarterLeagueMeta {
@@ -1650,6 +1661,20 @@ export function createNewWorld(config: CreateCareerConfig): WorldState {
       ? clamp(config.startingClubIndex, 0, targetClubIds.length - 1)
       : randInt(Math.floor(targetClubIds.length / 2), targetClubIds.length - 1);
   const userClubId = targetClubIds[chosenIdx];
+  if (config.customClub && config.customClub.name.trim()) {
+    const existing = clubs[userClubId];
+    const cleanName = config.customClub.name.trim();
+    const cleanShort =
+      config.customClub.shortName.trim().toUpperCase().slice(0, 3) || makeShortName(cleanName);
+    clubs[userClubId] = {
+      ...existing,
+      name: cleanName,
+      shortName: cleanShort,
+      primaryColor: config.customClub.primaryColor || existing.primaryColor,
+      secondaryColor: config.customClub.secondaryColor || existing.secondaryColor,
+      stadium: config.customClub.stadium.trim() || `${cleanName} Stadium`,
+    };
+  }
   const userClub = clubs[userClubId];
 
   // Starting OVR: max 60 (age 15-17), max 65 (age 18-20), or club-scaled / user-chosen (age > 20)

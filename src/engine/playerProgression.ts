@@ -1,4 +1,5 @@
-import type { DetailedAttributes, PlayerAttributes, SquadRole, TransferOffer, WorldState } from '../types/game';
+import type { Club, DetailedAttributes, PlayerAttributes, SquadRole, TransferOffer, WorldState } from '../types/game';
+import { generateBoardObjective } from '../data/worldGenerator';
 import {
   ALL_SHOP_ITEMS,
   getActiveSponsorIds,
@@ -785,6 +786,128 @@ export function retireCareer(world: WorldState): WorldState {
       ...world.career,
       retired: true,
     },
+  };
+}
+
+export interface RetirementManagerOption {
+  club: Club;
+  leagueName: string;
+  reason: string;
+}
+
+export function getRetirementManagerOptions(world: WorldState): {
+  startingRep: number;
+  options: RetirementManagerOption[];
+} {
+  const user = world.players[world.career.playerId];
+  const peakOvr = Math.max(world.career.peakOvr ?? user?.ovr ?? 70, user?.ovr ?? 70);
+  const trophies = world.career.trophies.length;
+  const awards = (world.career.awards ?? []).length;
+  const startingRep = clamp(Math.round(28 + Math.max(0, peakOvr - 65) * 0.8 + trophies * 3 + awards * 4), 30, 85);
+
+  const leagueById = new Map(world.leagues.map((l) => [l.id, l]));
+  const allClubs = Object.values(world.clubs).filter((c) => leagueById.has(c.leagueId));
+  const pickedIds = new Set<string>();
+  const options: RetirementManagerOption[] = [];
+
+  const addOption = (club: Club | undefined, reason: string) => {
+    if (!club || pickedIds.has(club.id)) return;
+    pickedIds.add(club.id);
+    options.push({
+      club,
+      leagueName: leagueById.get(club.leagueId)?.name ?? 'League',
+      reason,
+    });
+  };
+
+  const finalClub = user ? world.clubs[user.clubId] : undefined;
+  if (finalClub && leagueById.has(finalClub.leagueId)) {
+    addOption(finalClub, 'Your final club — step straight from the dressing room to the dugout');
+  }
+
+  const domesticClubs = allClubs
+    .filter((c) => !pickedIds.has(c.id) && (!finalClub || c.country === finalClub.country))
+    .sort((a, b) => Math.abs(a.reputation - startingRep) - Math.abs(b.reputation - startingRep));
+  if (domesticClubs[0]) {
+    addOption(domesticClubs[0], 'Domestic club matching your managerial reputation');
+  }
+
+  const underdogClubs = allClubs
+    .filter((c) => !pickedIds.has(c.id) && (leagueById.get(c.leagueId)?.tier ?? 1) >= 2)
+    .sort((a, b) => Math.abs(a.reputation - Math.max(35, startingRep - 12)) - Math.abs(b.reputation - Math.max(35, startingRep - 12)));
+  if (underdogClubs[0]) {
+    addOption(underdogClubs[0], 'Lower-tier project offering patience & a promotion push');
+  }
+
+  const abroadClubs = allClubs
+    .filter((c) => !pickedIds.has(c.id) && (!finalClub || c.country !== finalClub.country))
+    .sort((a, b) => Math.abs(a.reputation - startingRep) - Math.abs(b.reputation - startingRep));
+  if (abroadClubs[0]) {
+    addOption(abroadClubs[0], 'Foreign league challenge to test your tactics abroad');
+  }
+
+  return { startingRep, options };
+}
+
+export function transitionRetiredPlayerToManager(world: WorldState, targetClubId: string): WorldState {
+  const user = world.players[world.career.playerId];
+  const targetClub = world.clubs[targetClubId];
+  if (!user || !targetClub) return world;
+
+  const { startingRep } = getRetirementManagerOptions(world);
+  const targetLeague = world.leagues.find((l) => l.id === targetClub.leagueId);
+  const boardObjective = generateBoardObjective(targetClub, targetLeague);
+
+  // Remove the retired user player from active club rosters so they don't appear on the pitch
+  const updatedClubs: Record<string, Club> = { ...world.clubs };
+  const oldClub = updatedClubs[user.clubId];
+  if (oldClub) {
+    updatedClubs[oldClub.id] = {
+      ...oldClub,
+      playerIds: oldClub.playerIds.filter((id) => id !== user.id),
+    };
+  }
+  const cleanTargetClub = updatedClubs[targetClub.id];
+  const startingXiIds = [...cleanTargetClub.playerIds]
+    .sort((a, b) => (world.players[b]?.ovr ?? 0) - (world.players[a]?.ovr ?? 0))
+    .slice(0, 11);
+
+  return {
+    ...world,
+    mode: 'MANAGER',
+    clubs: updatedClubs,
+    players: {
+      ...world.players,
+      [user.id]: {
+        ...user,
+        isUser: false,
+      },
+    },
+    managerCareer: {
+      clubId: cleanTargetClub.id,
+      managerName: user.name,
+      managerNationality: user.nationality,
+      managerReputation: startingRep,
+      boardConfidence: 75,
+      boardObjective,
+      jobOffers: [],
+      trophies: [],
+      history: [],
+      youthProspects: [],
+      scoutedThisSeason: false,
+      startingXiIds,
+    },
+    news: [
+      {
+        id: uid('news'),
+        week: world.currentWeek,
+        season: world.season,
+        category: 'CAREER',
+        headline: `FROM PITCH TO DUGOUT: ${user.name} named ${cleanTargetClub.name} manager!`,
+        body: `After ${world.career.careerApps} appearances, ${world.career.careerGoals} goals, and ${world.career.trophies.length} trophies as a player, ${user.name} begins a new chapter as head coach of ${cleanTargetClub.name}.`,
+      },
+      ...world.news.slice(0, 25),
+    ],
   };
 }
 

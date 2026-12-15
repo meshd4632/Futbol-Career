@@ -1,7 +1,9 @@
 import type {
   Club,
+  ClubRecords,
   CupCompetition,
   Fixture,
+  HeadToHeadRecord,
   League,
   ManagerNotification,
   ManagerPressPrompt,
@@ -242,6 +244,13 @@ export function getNextUnplayedUserFixture(world: WorldState): Fixture | null {
 }
 
 function getWinnerId(f: Fixture): string {
+  if (f.leg === 2) {
+    const aggHome = (f.homeGoals ?? 0) + (f.firstLegAwayGoals ?? 0);
+    const aggAway = (f.awayGoals ?? 0) + (f.firstLegHomeGoals ?? 0);
+    if (aggHome > aggAway) return f.homeClubId;
+    if (aggAway > aggHome) return f.awayClubId;
+    return f.penaltyWinnerId ?? f.homeClubId;
+  }
   if ((f.homeGoals ?? 0) > (f.awayGoals ?? 0)) return f.homeClubId;
   if ((f.awayGoals ?? 0) > (f.homeGoals ?? 0)) return f.awayClubId;
   return f.penaltyWinnerId ?? f.homeClubId;
@@ -775,11 +784,14 @@ function advanceSingleContinentalCup(
         if (!highSeed || !lowSeed) break;
         playoffFixtures.push({
           id: uid('contfix'),
+          tieId: uid('tie'),
+          leg: 1,
           competitionType: 'CONTINENTAL_CUP',
           competitionId: nextCup.id,
           competitionName: nextCup.name,
           round: 1,
-          roundLabel: 'Knockout Play-offs',
+          roundLabel: 'Knockout Play-offs (Leg 1)',
+          day: SEASON_SCHEDULE.contPlayoffDay,
           week: SEASON_SCHEDULE.contPlayoffWeek,
           homeClubId: lowSeed,
           awayClubId: highSeed,
@@ -787,7 +799,7 @@ function advanceSingleContinentalCup(
         });
       }
       nextCup.currentRound = 1;
-      nextCup.rounds.push({ roundNumber: 1, label: 'Knockout Play-offs', fixtures: playoffFixtures });
+      nextCup.rounds.push({ roundNumber: 1, label: 'Knockout Play-offs (Leg 1)', fixtures: playoffFixtures });
     }
     return nextCup;
   }
@@ -824,6 +836,45 @@ function advanceSingleContinentalCup(
   if (nextCup.rounds.length > 0) {
     const latestCont = nextCup.rounds[nextCup.rounds.length - 1];
     if (latestCont.fixtures.every((f) => f.played)) {
+      // If latest round was Leg 1 of a two-legged tie, generate Leg 2 with reversed home/away
+      if (latestCont.label.endsWith('(Leg 1)')) {
+        const baseLabel = latestCont.label.replace(' (Leg 1)', '');
+        const leg2Day =
+          baseLabel === 'Knockout Play-offs'
+            ? SEASON_SCHEDULE.contPlayoffLeg2Day
+            : baseLabel === 'Round of 16'
+            ? SEASON_SCHEDULE.contR16Day
+            : baseLabel === 'Quarter-Finals'
+            ? SEASON_SCHEDULE.contQfDay
+            : SEASON_SCHEDULE.contSfLeg2Day;
+        const leg2Week = Math.ceil(leg2Day / 7);
+        const nextRoundNum = latestCont.roundNumber + 1;
+        const leg2Fixtures: Fixture[] = latestCont.fixtures.map((leg1) => ({
+          id: uid('contfix'),
+          tieId: leg1.tieId ?? uid('tie'),
+          leg: 2,
+          firstLegHomeGoals: leg1.homeGoals ?? 0,
+          firstLegAwayGoals: leg1.awayGoals ?? 0,
+          competitionType: 'CONTINENTAL_CUP',
+          competitionId: nextCup.id,
+          competitionName: nextCup.name,
+          round: nextRoundNum,
+          roundLabel: `${baseLabel} (Leg 2)`,
+          day: leg2Day,
+          week: leg2Week,
+          homeClubId: leg1.awayClubId,
+          awayClubId: leg1.homeClubId,
+          played: false,
+        }));
+        nextCup.currentRound = nextRoundNum;
+        nextCup.rounds.push({
+          roundNumber: nextRoundNum,
+          label: `${baseLabel} (Leg 2)`,
+          fixtures: leg2Fixtures,
+        });
+        return nextCup;
+      }
+
       const winners = latestCont.fixtures.map(getWinnerId);
       if (winners.length === 1 && !nextCup.championId) {
         nextCup.championId = winners[0];
@@ -838,41 +889,45 @@ function advanceSingleContinentalCup(
             body: `${champClub.name} conquered Europe to claim the ${nextCup.name}!`,
           });
         }
-      } else if (latestCont.label === 'Knockout Play-offs' && nextCup.leaguePhase) {
+      } else if (latestCont.label.startsWith('Knockout Play-offs') && nextCup.leaguePhase) {
         const top8 = sortStandings(nextCup.leaguePhase.standings)
           .slice(0, 8)
           .map((s) => s.clubId);
         const r16Pool = shuffle(winners);
+        const nextRoundNum = latestCont.roundNumber + 1;
         const r16Fixtures: Fixture[] = [];
         for (let i = 0; i < 8; i++) {
           if (!top8[i] || !r16Pool[i]) break;
           r16Fixtures.push({
             id: uid('contfix'),
+            tieId: uid('tie'),
+            leg: 1,
             competitionType: 'CONTINENTAL_CUP',
             competitionId: nextCup.id,
             competitionName: nextCup.name,
-            round: 2,
-            roundLabel: 'Round of 16',
-            day: SEASON_SCHEDULE.contR16Day,
-            week: Math.ceil(SEASON_SCHEDULE.contR16Day / 7),
+            round: nextRoundNum,
+            roundLabel: 'Round of 16 (Leg 1)',
+            day: SEASON_SCHEDULE.contR16Leg1Day,
+            week: Math.ceil(SEASON_SCHEDULE.contR16Leg1Day / 7),
             homeClubId: r16Pool[i],
             awayClubId: top8[i],
             played: false,
           });
         }
-        nextCup.currentRound = 2;
-        nextCup.rounds.push({ roundNumber: 2, label: 'Round of 16', fixtures: r16Fixtures });
+        nextCup.currentRound = nextRoundNum;
+        nextCup.rounds.push({ roundNumber: nextRoundNum, label: 'Round of 16 (Leg 1)', fixtures: r16Fixtures });
       } else if (winners.length > 1) {
         const nextRoundNum = latestCont.roundNumber + 1;
+        const isFinal = winners.length === 2;
         const label =
           winners.length === 8
-            ? 'Quarter-Finals'
+            ? 'Quarter-Finals (Leg 1)'
             : winners.length === 4
-            ? 'Semi-Finals'
+            ? 'Semi-Finals (Leg 1)'
             : 'Final';
         const day =
           winners.length === 8
-            ? SEASON_SCHEDULE.contQfDay
+            ? SEASON_SCHEDULE.contQfLeg1Day
             : winners.length === 4
             ? SEASON_SCHEDULE.contSfDay
             : SEASON_SCHEDULE.contFinalDay;
@@ -882,6 +937,8 @@ function advanceSingleContinentalCup(
           if (!winners[i + 1]) break;
           nextFixtures.push({
             id: uid('contfix'),
+            tieId: isFinal ? undefined : uid('tie'),
+            leg: isFinal ? undefined : 1,
             competitionType: 'CONTINENTAL_CUP',
             competitionId: nextCup.id,
             competitionName: nextCup.name,
@@ -1105,6 +1162,126 @@ export function advanceDay(
       }
     }
     nextWorld.records = recs;
+
+    // Update Head-to-Head & Club Records for club fixtures
+    const homeClubObj = nextWorld.clubs[done.homeClubId];
+    const awayClubObj = nextWorld.clubs[done.awayClubId];
+    if (homeClubObj && awayClubObj) {
+      const [clubAId, clubBId] =
+        done.homeClubId < done.awayClubId
+          ? [done.homeClubId, done.awayClubId]
+          : [done.awayClubId, done.homeClubId];
+      const h2hKey = `${clubAId}::${clubBId}`;
+      const h2hMap: Record<string, HeadToHeadRecord> = { ...(nextWorld.headToHead ?? {}) };
+      const prevH2h = h2hMap[h2hKey] ?? {
+        clubAId,
+        clubBId,
+        aWins: 0,
+        bWins: 0,
+        draws: 0,
+        aGoals: 0,
+        bGoals: 0,
+      };
+      const isHomeA = done.homeClubId === clubAId;
+      const aG = isHomeA ? hg : ag;
+      const bG = isHomeA ? ag : hg;
+      h2hMap[h2hKey] = {
+        ...prevH2h,
+        aWins: prevH2h.aWins + (aG > bG ? 1 : 0),
+        bWins: prevH2h.bWins + (bG > aG ? 1 : 0),
+        draws: prevH2h.draws + (aG === bG ? 1 : 0),
+        aGoals: prevH2h.aGoals + aG,
+        bGoals: prevH2h.bGoals + bG,
+        lastScore: `${Math.max(hg, ag)}-${Math.min(hg, ag)}`,
+        lastWinnerId: hg > ag ? done.homeClubId : ag > hg ? done.awayClubId : 'DRAW',
+        lastSeason: nextWorld.season,
+      };
+      nextWorld.headToHead = h2hMap;
+
+      // Update Club Records (biggestWin, topScorer, mostApps)
+      const clubRecsMap: Record<string, ClubRecords> = { ...(nextWorld.clubRecords ?? {}) };
+      const ensureClubRec = (cid: string): ClubRecords => {
+        const cur = clubRecsMap[cid] ?? {};
+        return {
+          ...cur,
+          playerTotals: { ...(cur.playerTotals ?? {}) },
+        };
+      };
+
+      if (margin > 0) {
+        const winId = hg > ag ? done.homeClubId : done.awayClubId;
+        const loseName = hg > ag ? awayClubObj.name : homeClubObj.name;
+        const winRec = ensureClubRec(winId);
+        if (!winRec.biggestWin || margin > winRec.biggestWin.margin) {
+          winRec.biggestWin = {
+            opponentName: loseName,
+            score: `${Math.max(hg, ag)}-${Math.min(hg, ag)}`,
+            margin,
+            season: nextWorld.season,
+          };
+        }
+        clubRecsMap[winId] = winRec;
+      }
+
+      // Tally appearances for both clubs
+      for (const clubObj of [homeClubObj, awayClubObj]) {
+        const rec = ensureClubRec(clubObj.id);
+        const totals = rec.playerTotals!;
+        for (const pid of clubObj.playerIds) {
+          const p = nextWorld.players[pid];
+          if (!p) continue;
+          if (p.isUser && userPerf && userPerf.minutesPlayed <= 0) continue;
+          const prev = totals[pid] ?? {
+            playerId: pid,
+            playerName: p.name,
+            goals: 0,
+            assists: 0,
+            apps: 0,
+          };
+          const updatedStat = {
+            ...prev,
+            playerName: p.name,
+            apps: prev.apps + 1,
+            assists: prev.assists + (p.isUser && userPerf ? userPerf.assists : 0),
+          };
+          totals[pid] = updatedStat;
+          if (!rec.mostApps || updatedStat.apps > rec.mostApps.apps) {
+            rec.mostApps = updatedStat;
+          }
+          if (!rec.topAssister || updatedStat.assists > rec.topAssister.assists) {
+            rec.topAssister = updatedStat;
+          }
+        }
+        clubRecsMap[clubObj.id] = rec;
+      }
+
+      // Tally goals from goalScorers
+      for (const g of done.goalScorers ?? []) {
+        if (!nextWorld.clubs[g.clubId]) continue;
+        const rec = ensureClubRec(g.clubId);
+        const totals = rec.playerTotals!;
+        const pName = nextWorld.players[g.playerId]?.name ?? g.playerName;
+        const prev = totals[g.playerId] ?? {
+          playerId: g.playerId,
+          playerName: pName,
+          goals: 0,
+          assists: 0,
+          apps: 0,
+        };
+        const updatedStat = {
+          ...prev,
+          playerName: pName,
+          goals: prev.goals + 1,
+        };
+        totals[g.playerId] = updatedStat;
+        if (!rec.topScorer || updatedStat.goals > rec.topScorer.goals) {
+          rec.topScorer = updatedStat;
+        }
+        clubRecsMap[g.clubId] = rec;
+      }
+
+      nextWorld.clubRecords = clubRecsMap;
+    }
   };
 
   const processFixture = (f: Fixture): Fixture => {
@@ -1885,74 +2062,218 @@ export function advanceDay(
       advancedWorld = generateIncomingTransferOffers(advancedWorld);
     }
 
-    // Occasional Manager Press Conference prompt after matches
+    // Context-aware Manager Press Conference prompt after matches
     if (
       mgrClub &&
       weekFixture &&
       weekFixture.played &&
       !advancedWorld.managerCareer!.pendingPress &&
-      Math.random() < 0.25
+      Math.random() < 0.35
     ) {
       const isHome = weekFixture.homeClubId === mgrClubId;
       const myGoals = isHome ? weekFixture.homeGoals ?? 0 : weekFixture.awayGoals ?? 0;
       const oppGoals = isHome ? weekFixture.awayGoals ?? 0 : weekFixture.homeGoals ?? 0;
-      const oppName =
-        advancedWorld.clubs[isHome ? weekFixture.awayClubId : weekFixture.homeClubId]?.name ??
-        'the opposition';
+      const oppClub = advancedWorld.clubs[isHome ? weekFixture.awayClubId : weekFixture.homeClubId];
+      const oppName = oppClub?.name ?? 'the opposition';
       const won = myGoals > oppGoals;
-      const press: ManagerPressPrompt = {
-        id: uid('press'),
-        context: `${weekFixture.competitionName} • ${myGoals}-${oppGoals} vs ${oppName}`,
-        question: won
-          ? `After a ${myGoals}-${oppGoals} victory over ${oppName}, reporters ask what made the difference today.`
-          : `Following the ${myGoals}-${oppGoals} result against ${oppName}, the press questions your tactical approach.`,
-        options: won
+      const drew = myGoals === oppGoals;
+      const margin = myGoals - oppGoals;
+      const derbyInfo = oppClub
+        ? getDerbyInfo(
+            mgrClub.name,
+            oppClub.name,
+            mgrClub.ovr,
+            oppClub.ovr,
+            mgrClub.leagueId === oppClub.leagueId
+          )
+        : { isDerby: false };
+      const derby = derbyInfo.isDerby ? derbyInfo.label ?? 'Derby' : undefined;
+
+      const scorerCounts = new Map<string, { name: string; count: number }>();
+      for (const g of weekFixture.goalScorers ?? []) {
+        if (g.clubId !== mgrClubId) continue;
+        const prev = scorerCounts.get(g.playerId) ?? { name: g.playerName, count: 0 };
+        scorerCounts.set(g.playerId, { name: prev.name, count: prev.count + 1 });
+      }
+      const starScorer = [...scorerCounts.values()].sort((a, b) => b.count - a.count)[0];
+
+      let question: string;
+      let options: ManagerPressPrompt['options'];
+
+      if (starScorer && starScorer.count >= 2 && won) {
+        const feat = starScorer.count >= 3 ? 'hat-trick' : 'brace';
+        question = `${starScorer.name} fired a clinical ${feat} in the ${myGoals}-${oppGoals} win over ${oppName}. How do you assess that display?`;
+        options = [
+          {
+            id: 'praise-star',
+            label: `Single out ${starScorer.name} for world-class finishing (+4 Morale, +2 Popularity)`,
+            boardDelta: 1,
+            popularityDelta: 2,
+            moraleDelta: 4,
+          },
+          {
+            id: 'team-effort',
+            label: 'Credit the whole squad for creating the chances (+3 Morale, +2 Board)',
+            boardDelta: 2,
+            popularityDelta: 1,
+            moraleDelta: 3,
+          },
+          {
+            id: 'raise-bar',
+            label: 'Acknowledge the goals but demand consistency every week (+3 Board)',
+            boardDelta: 3,
+            popularityDelta: 0,
+            moraleDelta: 0,
+          },
+        ];
+      } else if (derby) {
+        question = won
+          ? `Bragging rights in the ${derby}! After beating ${oppName} ${myGoals}-${oppGoals}, what's your message to the fans?`
+          : `A painful ${myGoals}-${oppGoals} result against rivals ${oppName} in the ${derby}. How do you respond?`;
+        options = won
           ? [
               {
-                id: 'praise-squad',
-                label: 'Credit the players for executing the game plan (+Morale, +Popularity)',
-                boardDelta: 1,
-                popularityDelta: 2,
-                moraleDelta: 4,
+                id: 'for-the-fans',
+                label: 'Dedicate the derby win to the supporters (+4 Popularity, +3 Morale)',
+                boardDelta: 2,
+                popularityDelta: 4,
+                moraleDelta: 3,
               },
               {
-                id: 'stay-hungry',
-                label: 'Keep focus on the next fixture and high standards (+Board Confidence)',
+                id: 'stay-calm',
+                label: 'Enjoy tonight, but it is still just three points (+3 Board, +1 Morale)',
                 boardDelta: 3,
                 popularityDelta: 1,
                 moraleDelta: 1,
               },
-              {
-                id: 'fan-energy',
-                label: 'Thank the supporters for lifting the team (+3 Popularity)',
-                boardDelta: 1,
-                popularityDelta: 3,
-                moraleDelta: 2,
-              },
             ]
           : [
               {
-                id: 'back-players',
-                label: 'Defend the squad publicly and absorb the pressure (+Morale, -1 Board)',
+                id: 'own-it',
+                label: 'Apologize to the fans and take full responsibility (+2 Popularity, +2 Morale, -1 Board)',
                 boardDelta: -1,
-                popularityDelta: 1,
-                moraleDelta: 4,
+                popularityDelta: 2,
+                moraleDelta: 2,
               },
               {
-                id: 'demand-better',
-                label: 'Demand sharper intensity on the training pitch (+2 Board, -2 Morale)',
+                id: 'bounce-back',
+                label: 'Promise an immediate reaction on the training ground (+2 Board, -1 Morale)',
                 boardDelta: 2,
                 popularityDelta: 0,
-                moraleDelta: -2,
+                moraleDelta: -1,
               },
-              {
-                id: 'tactical-tweak',
-                label: 'Admit tactical adjustments are needed ahead of next week (+1 Board)',
-                boardDelta: 1,
-                popularityDelta: 1,
-                moraleDelta: 1,
-              },
-            ],
+            ];
+      } else if (won && oppGoals === 0) {
+        question = `A composed ${myGoals}-0 clean sheet against ${oppName}. Reporters ask about your side's defensive organization.`;
+        options = [
+          {
+            id: 'praise-defense',
+            label: 'Praise the backline and goalkeeper for total discipline (+3 Morale, +1 Board)',
+            boardDelta: 1,
+            popularityDelta: 1,
+            moraleDelta: 3,
+          },
+          {
+            id: 'clean-sheet-standard',
+            label: 'Say clean sheets are the foundation for our season goals (+3 Board, +1 Popularity)',
+            boardDelta: 3,
+            popularityDelta: 1,
+            moraleDelta: 1,
+          },
+        ];
+      } else if (won) {
+        question = `After a ${myGoals}-${oppGoals} victory over ${oppName}, reporters ask what made the difference today.`;
+        options = [
+          {
+            id: 'praise-squad',
+            label: 'Credit the players for executing the game plan (+4 Morale, +2 Popularity, +1 Board)',
+            boardDelta: 1,
+            popularityDelta: 2,
+            moraleDelta: 4,
+          },
+          {
+            id: 'stay-hungry',
+            label: 'Keep focus on the next fixture and high standards (+3 Board, +1 Morale)',
+            boardDelta: 3,
+            popularityDelta: 1,
+            moraleDelta: 1,
+          },
+          {
+            id: 'fan-energy',
+            label: 'Thank the supporters for lifting the team (+3 Popularity, +2 Morale)',
+            boardDelta: 1,
+            popularityDelta: 3,
+            moraleDelta: 2,
+          },
+        ];
+      } else if (drew) {
+        question = `It finished ${myGoals}-${oppGoals} against ${oppName}. Was that a point gained or two points dropped?`;
+        options = [
+          {
+            id: 'take-point',
+            label: 'Highlight the positives and build on the point (+2 Morale, +1 Popularity)',
+            boardDelta: 0,
+            popularityDelta: 1,
+            moraleDelta: 2,
+          },
+          {
+            id: 'wanted-win',
+            label: 'Be honest—we should have killed the game off (+2 Board, -1 Morale)',
+            boardDelta: 2,
+            popularityDelta: 1,
+            moraleDelta: -1,
+          },
+        ];
+      } else if (margin <= -3) {
+        question = `A heavy ${myGoals}-${oppGoals} defeat to ${oppName} has sparked tough questions from the media.`;
+        options = [
+          {
+            id: 'shield-squad',
+            label: 'Shield the players and take the blame yourself (+3 Morale, -2 Board)',
+            boardDelta: -2,
+            popularityDelta: 1,
+            moraleDelta: 3,
+          },
+          {
+            id: 'unacceptable',
+            label: 'Call the display unacceptable and demand a response (+2 Board, -3 Morale)',
+            boardDelta: 2,
+            popularityDelta: 0,
+            moraleDelta: -3,
+          },
+        ];
+      } else {
+        question = `Following the ${myGoals}-${oppGoals} defeat against ${oppName}, the press questions your tactical approach.`;
+        options = [
+          {
+            id: 'back-players',
+            label: 'Defend the squad publicly and absorb the pressure (+4 Morale, +1 Popularity, -1 Board)',
+            boardDelta: -1,
+            popularityDelta: 1,
+            moraleDelta: 4,
+          },
+          {
+            id: 'demand-better',
+            label: 'Demand sharper intensity on the training pitch (+2 Board, -2 Morale)',
+            boardDelta: 2,
+            popularityDelta: 0,
+            moraleDelta: -2,
+          },
+          {
+            id: 'tactical-tweak',
+            label: 'Admit tactical adjustments are needed ahead of next week (+1 Board, +1 Morale)',
+            boardDelta: 1,
+            popularityDelta: 1,
+            moraleDelta: 1,
+          },
+        ];
+      }
+
+      const press: ManagerPressPrompt = {
+        id: uid('press'),
+        context: `${weekFixture.competitionName} • ${myGoals}-${oppGoals} vs ${oppName}${derby ? ` (${derby})` : ''}`,
+        question,
+        options,
       };
       advancedWorld = {
         ...advancedWorld,
@@ -2683,6 +3004,36 @@ export function startNextSeason(world: WorldState): WorldState {
   );
 
   const newSeason = world.season + 1;
+
+  // Execute Bosman pre-contract arrivals at start of new season
+  const preContracts = world.managerCareer?.preContracts ?? [];
+  for (const pc of preContracts) {
+    const p = players[pc.playerId];
+    const destClub = clubs[pc.toClubId];
+    if (!p || !destClub) continue;
+    const oldClub = clubs[p.clubId];
+    if (oldClub && oldClub.id !== destClub.id) {
+      clubs[oldClub.id] = {
+        ...oldClub,
+        playerIds: oldClub.playerIds.filter((id) => id !== p.id),
+      };
+    }
+    if (!destClub.playerIds.includes(p.id)) {
+      clubs[destClub.id] = {
+        ...clubs[destClub.id],
+        playerIds: [...clubs[destClub.id].playerIds, p.id],
+      };
+    }
+    players[p.id] = {
+      ...p,
+      clubId: destClub.id,
+      wage: pc.wage,
+      contractYears: pc.contractYears,
+      squadRole: pc.squadRole,
+      transferListed: false,
+    };
+  }
+
   const userPlayer = players[world.career.playerId];
   const nationalTeamIds = ensureNationalTeams(clubs, players, userPlayer?.nationality ?? 'England');
   const newIntlFixtures = buildInternationalFixtures(newSeason, nationalTeamIds);
@@ -2731,6 +3082,7 @@ export function startNextSeason(world: WorldState): WorldState {
             age: yp.age + 1,
             ovr: yp.ovr < yp.pot ? Math.min(yp.pot, yp.ovr + (Math.random() < 0.6 ? 1 : 0)) : yp.ovr,
           })),
+          preContracts: [],
           boardObjective: (() => {
             const c = clubs[world.managerCareer!.clubId];
             const l = newLeagues.find((lg) => lg.clubIds.includes(c?.id ?? ''));

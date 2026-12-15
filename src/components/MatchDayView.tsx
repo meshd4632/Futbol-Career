@@ -3,15 +3,72 @@ import type { KeyMomentChoice, LiveMatchState, MatchIntensity, Playstyle, Tactic
 import { FORMATIONS, MENTALITIES, PLAYSTYLES } from '../data/worldGenerator';
 import {
   advanceMatchMinute,
+  applyTeamTalk,
   issueTouchlineShout,
   makeManagerSubstitution,
   requestUserSubstitution,
   resolveKeyMoment,
   setMatchIntensity,
+  type TeamTalkType,
   type TouchlineShoutType,
 } from '../engine/matchEngine';
 import { ClubBadge } from './ClubBadge';
-import { ArrowDownCircle, ArrowRightLeft, FastForward, Flame, Pause, Play, Sparkles, Zap } from 'lucide-react';
+import { ArrowDownCircle, ArrowRightLeft, FastForward, Flame, Pause, Play, Sparkles, Volume2, VolumeX, Zap } from 'lucide-react';
+
+const SFX_KEY = 'futbol_fc_sfx_v1';
+
+function playMatchSfx(kind: 'whistle' | 'goal' | 'card') {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    if (kind === 'whistle') {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(2600, now);
+      osc.frequency.setValueAtTime(2750, now + 0.08);
+      osc.frequency.setValueAtTime(2600, now + 0.16);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.3);
+    } else if (kind === 'goal') {
+      [523.25, 659.25, 783.99].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.07);
+        gain.gain.setValueAtTime(0.09, now + idx * 0.07);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.07 + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.07);
+        osc.stop(now + idx * 0.07 + 0.36);
+      });
+    } else {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(320, now);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    }
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 600);
+  } catch {
+    // Ignore audio errors if blocked by browser policy
+  }
+}
 
 interface MatchDayViewProps {
   initialMatch: LiveMatchState;
@@ -27,10 +84,20 @@ export const MatchDayView: React.FC<MatchDayViewProps> = ({
   const [match, setMatch] = useState<LiveMatchState>(initialMatch);
   const [speed, setSpeed] = useState<number>(2); // 1, 2, 4
   const [paused, setPaused] = useState<boolean>(true);
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(() => localStorage.getItem(SFX_KEY) !== 'off');
   const [showSubPanel, setShowSubPanel] = useState<boolean>(false);
   const [subOutId, setSubOutId] = useState<string>('');
   const [subInId, setSubInId] = useState<string>('');
   const feedRef = useRef<HTMLDivElement>(null);
+  const lastEventCountRef = useRef<number>(initialMatch.events.length);
+
+  const toggleSfx = () => {
+    setSfxEnabled((prev) => {
+      const next = !prev;
+      localStorage.setItem(SFX_KEY, next ? 'on' : 'off');
+      return next;
+    });
+  };
 
   const isManagerMode = world.mode === 'MANAGER';
   const userPlayer = isManagerMode ? undefined : world.players[world.career.playerId];
@@ -50,7 +117,40 @@ export const MatchDayView: React.FC<MatchDayViewProps> = ({
     if (feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
-  }, [match.events.length]);
+    if (sfxEnabled && match.events.length > lastEventCountRef.current) {
+      const newEvents = match.events.slice(lastEventCountRef.current);
+      if (newEvents.some((e) => e.type === 'GOAL')) {
+        playMatchSfx('goal');
+      } else if (newEvents.some((e) => e.type === 'KICKOFF' || e.type === 'HALFTIME' || e.type === 'FULLTIME')) {
+        playMatchSfx('whistle');
+      } else if (newEvents.some((e) => e.type === 'CARD_YELLOW' || e.type === 'CARD_RED')) {
+        playMatchSfx('card');
+      }
+    }
+    lastEventCountRef.current = match.events.length;
+  }, [match.events, sfxEnabled]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (match.status === 'PRE_MATCH') setPaused(false);
+        else if (match.status === 'HALFTIME') {
+          setMatch((prev) => ({ ...prev, status: 'SECOND_HALF' }));
+          setPaused(false);
+        } else if (match.status === 'FIRST_HALF' || match.status === 'SECOND_HALF') {
+          setPaused((p) => !p);
+        }
+      } else if (e.key === '1') setSpeed(1);
+      else if (e.key === '2') setSpeed(2);
+      else if (e.key === '4') setSpeed(4);
+      else if (e.key.toLowerCase() === 'm') toggleSfx();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [match.status]);
 
   const handleChoice = (choice: KeyMomentChoice) => {
     setMatch((prev) => resolveKeyMoment(prev, choice, world));
@@ -144,6 +244,12 @@ export const MatchDayView: React.FC<MatchDayViewProps> = ({
                 ? 'FULL-TIME'
                 : `${match.minute}'`}
             </div>
+            {match.fixture.leg === 2 && (
+              <div className="mt-1 text-[11px] font-bold text-amber-300 tabular-nums">
+                Agg: {match.homeGoals + (match.fixture.firstLegAwayGoals ?? 0)} -{' '}
+                {match.awayGoals + (match.fixture.firstLegHomeGoals ?? 0)}
+              </div>
+            )}
           </div>
 
           {/* Away */}
@@ -464,6 +570,40 @@ export const MatchDayView: React.FC<MatchDayViewProps> = ({
         )
       )}
 
+      {/* Team Talk (Manager Mode: Pre-Match & Halftime) */}
+      {isManagerMode &&
+        ((match.status === 'PRE_MATCH' && !match.teamTalkUsedPreMatch) ||
+          (match.status === 'HALFTIME' && !match.teamTalkUsedHalftime)) && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-black uppercase text-amber-300">
+                {match.status === 'PRE_MATCH' ? 'Pre-Match Team Talk' : 'Halftime Dressing Room Talk'}
+              </div>
+              <div className="text-[11px] text-slate-300">
+                Deliver a dressing room message to shift live team momentum (1 per half).
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'CALM', label: 'Calm & Focused' },
+                  { id: 'PASSION', label: 'Show Passion' },
+                  { id: 'NO_PRESSURE', label: 'No Pressure' },
+                  { id: 'DEMAND_RESPONSE', label: 'Demand Response' },
+                ] as { id: TeamTalkType; label: string }[]
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setMatch((prev) => applyTeamTalk(prev, t.id))}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-amber-400 hover:text-slate-950 border border-amber-500/40 text-amber-200 font-bold text-xs cursor-pointer transition"
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -507,6 +647,18 @@ export const MatchDayView: React.FC<MatchDayViewProps> = ({
               <Play className="w-4 h-4 fill-current" /> Start 2nd Half
             </button>
           )}
+          <button
+            onClick={toggleSfx}
+            title="Toggle match sound effects (M)"
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+              sfxEnabled
+                ? 'bg-slate-900 border-slate-700 text-emerald-300'
+                : 'bg-slate-900 border-slate-800 text-slate-500'
+            }`}
+          >
+            {sfxEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            SFX
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

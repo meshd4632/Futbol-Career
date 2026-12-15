@@ -58,6 +58,8 @@ import {
   setClubCaptain,
   setClubTactics,
   setPlayerTrainingPlan,
+  setSetPieceTakers,
+  signPreContract,
   signProspectToYouthAcademy,
   signTransferTarget,
   startContractRenewalNegotiation,
@@ -82,6 +84,7 @@ import {
   isTransferWindowOpenOnDay,
 } from '../utils/helpers';
 import { ClubBadge } from './ClubBadge';
+import { PitchFormationView } from './PitchFormationView';
 import {
   ArrowRightLeft,
   Bell,
@@ -160,6 +163,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   const [ageFilter, setAgeFilter] = useState<'ALL' | 'U18' | '19-22' | '23-27' | '28-32' | '33+'>('ALL');
   const [leagueFilter, setLeagueFilter] = useState<string>('ALL');
   const [freeOnly, setFreeOnly] = useState(false);
+  const [expiringOnly, setExpiringOnly] = useState(false);
   const [sortKey, setSortKey] = useState<MgrSquadSortKey>('ovr');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [marketSortKey, setMarketSortKey] = useState<MarketSortKey>('ovr');
@@ -272,6 +276,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
         if (!pClub || pClub.leagueId !== leagueFilter) return false;
       }
       if (freeOnly && !isPlayerFreeTransferEligible(p, world.currentWeek)) return false;
+      if (expiringOnly && p.contractYears > 1) return false;
       if (searchQuery.trim() && !p.name.toLowerCase().includes(searchQuery.trim().toLowerCase())) {
         return false;
       }
@@ -506,16 +511,32 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                   )}
 
                   {mgr.history.length > 0 && (
-                    <div className="space-y-1 text-[11px] pt-2 border-t border-slate-800/80">
-                      <div className="text-[10px] font-bold uppercase text-slate-400">
-                        Recent Seasons
-                      </div>
-                      {mgr.history.slice(-3).reverse().map((h) => (
-                        <div key={`${h.season}-${h.clubName}`} className="flex justify-between text-slate-300">
-                          <span className="truncate">{h.season}: {h.clubName}</span>
-                          <span className="font-bold text-white shrink-0">#{h.position} ({h.pts} pts)</span>
+                    <div className="space-y-1.5 text-[11px] pt-2 border-t border-slate-800/80">
+                      <div className="flex items-center justify-between">
+                        <div className="text-[10px] font-bold uppercase text-slate-400">
+                          Career Timeline ({mgr.history.length} Seasons)
                         </div>
-                      ))}
+                        <div className="text-[10px] text-slate-400">
+                          {mgr.careerWins ?? 0}W-{mgr.careerDraws ?? 0}D-{mgr.careerLosses ?? 0}L
+                        </div>
+                      </div>
+                      <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                        {[...mgr.history].reverse().map((h) => (
+                          <div
+                            key={`${h.season}-${h.clubName}`}
+                            className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-slate-950/60 border border-slate-800/80 text-slate-300"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="text-amber-300 font-bold">S{h.season}</span>{' '}
+                              <span className="font-semibold text-white">{h.clubName}</span>{' '}
+                              <span className="text-[10px] text-slate-400">({h.leagueName})</span>
+                            </div>
+                            <span className="font-bold text-emerald-300 shrink-0">
+                              #{h.position} • {h.won}W-{h.drawn}D-{h.lost}L ({h.pts} pts)
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
 
@@ -762,6 +783,17 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                               {brief.topScorer && (
                                 <span className="text-slate-300">
                                   • Threat: <strong>{brief.topScorer.name}</strong> ({brief.topScorer.goals}G)
+                                </span>
+                              )}
+                              {brief.h2h && brief.h2h.played > 0 && (
+                                <span className="text-slate-300">
+                                  • H2H:{' '}
+                                  <strong className="text-emerald-300">{brief.h2h.wins}W</strong>-
+                                  <strong className="text-amber-300">{brief.h2h.draws}D</strong>-
+                                  <strong className="text-rose-300">{brief.h2h.losses}L</strong>
+                                  {brief.h2h.lastResult && (
+                                    <span className="text-slate-400"> (Last: {brief.h2h.lastResult})</span>
+                                  )}
                                 </span>
                               )}
                             </div>
@@ -1217,10 +1249,70 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                       {atm.captainName ? `Led by ${atm.captainName}` : 'No captain appointed'}
                     </span>
                   </div>
+
+                  {/* Set-Piece Takers */}
+                  <div className="pt-2 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Penalties (P)</label>
+                      <select
+                        value={mgr.penaltyTakerId ?? ''}
+                        onChange={(e) => onUpdateWorld(setSetPieceTakers(world, { penaltyTakerId: e.target.value }))}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-semibold"
+                      >
+                        <option value="">Auto (Best SHO)</option>
+                        {[...rawSquad].sort((a, b) => b.attributes.sho - a.attributes.sho).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.attributes.sho} SHO)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Free Kicks (FK)</label>
+                      <select
+                        value={mgr.freeKickTakerId ?? ''}
+                        onChange={(e) => onUpdateWorld(setSetPieceTakers(world, { freeKickTakerId: e.target.value }))}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-semibold"
+                      >
+                        <option value="">Auto (Best PAS/SHO)</option>
+                        {[...rawSquad].sort((a, b) => (b.attributes.sho + b.attributes.pas) - (a.attributes.sho + a.attributes.pas)).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.attributes.pas} PAS)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Corners (CK)</label>
+                      <select
+                        value={mgr.cornerTakerId ?? ''}
+                        onChange={(e) => onUpdateWorld(setSetPieceTakers(world, { cornerTakerId: e.target.value }))}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-semibold"
+                      >
+                        <option value="">Auto (Best PAS)</option>
+                        {[...rawSquad].sort((a, b) => b.attributes.pas - a.attributes.pas).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.attributes.pas} PAS)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
                 </div>
               );
             })()}
           </div>
+
+          {/* 2D Pitch Formation View */}
+          <PitchFormationView
+            formation={club.formation}
+            xiPlayers={xiIds.map((id) => world.players[id]).filter((p): p is NonNullable<typeof p> => Boolean(p))}
+            captainId={mgr.captainId}
+            penaltyTakerId={mgr.penaltyTakerId}
+            freeKickTakerId={mgr.freeKickTakerId}
+            cornerTakerId={mgr.cornerTakerId}
+            primaryColor={club.primaryColor}
+          />
 
           {/* Coaching Staff (Boosts Senior & Youth Player Progression) */}
           {(() => {
@@ -2544,6 +2636,17 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                 >
                   Free Transfers Only
                 </button>
+                <button
+                  onClick={() => setExpiringOnly((v) => !v)}
+                  title="Players with 1 year left on their contract (Bosman pre-contract eligible)"
+                  className={`px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                    expiringOnly
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-slate-800 text-amber-300 border border-amber-500/30'
+                  }`}
+                >
+                  Expiring (Bosman)
+                </button>
               </div>
             </div>
 
@@ -2720,6 +2823,32 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                             >
                               Loan+Buy
                             </button>
+                            {p.contractYears <= 1 && (
+                              <button
+                                onClick={() => {
+                                  const res = signPreContract(world, p.id);
+                                  if (res.error) {
+                                    setFeedback({ ok: false, text: res.error });
+                                  } else {
+                                    setFeedback({
+                                      ok: true,
+                                      text: `Pre-contract agreed with ${p.name}! Joins free next season.`,
+                                    });
+                                    onUpdateWorld(res.world);
+                                  }
+                                }}
+                                disabled={
+                                  !windowOpen ||
+                                  (mgr.preContracts ?? []).some((pc) => pc.playerId === p.id)
+                                }
+                                title="Agree a $0 Bosman pre-contract to join next season"
+                                className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-40 text-amber-300 font-bold text-[11px] cursor-pointer disabled:cursor-not-allowed"
+                              >
+                                {(mgr.preContracts ?? []).some((pc) => pc.playerId === p.id)
+                                  ? 'Agreed'
+                                  : 'Pre-Contract'}
+                              </button>
+                            )}
                             <button
                               onClick={() => {
                                 const res = signTransferTarget(world, p.id);
@@ -2785,31 +2914,50 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                           </button>
                         </div>
                       ))}
-                      {loanedOutPlayers.map((op) => (
-                        <div
-                          key={op.id}
-                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800"
-                        >
-                          <div>
-                            <div className="font-bold text-white">
-                              {op.name} ({op.position} • {op.ovr} OVR)
-                            </div>
-                            <div className="text-[10px] text-sky-300">
-                              Loaned out to {world.clubs[op.clubId]?.name ?? 'Club'}
-                            </div>
-                          </div>
-                          <button
-                            onClick={() => {
-                              const res = recallLoanedPlayer(world, op.id);
-                              setFeedback({ ok: res.accepted, text: res.message });
-                              if (res.accepted) onUpdateWorld(res.world);
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] cursor-pointer"
+                      {loanedOutPlayers.map((op) => {
+                        const avgRat =
+                          op.seasonApps > 0 ? (op.seasonRatingSum / op.seasonApps).toFixed(1) : '—';
+                        const ovrDelta = op.ovr - (op.seasonStartOvr ?? op.ovr);
+                        return (
+                          <div
+                            key={op.id}
+                            className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800"
                           >
-                            Recall
-                          </button>
-                        </div>
-                      ))}
+                            <div>
+                              <div className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                                <span>
+                                  {op.name} ({op.position} • {op.ovr} OVR)
+                                </span>
+                                {ovrDelta !== 0 && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                                      ovrDelta > 0
+                                        ? 'bg-emerald-500/20 text-emerald-300'
+                                        : 'bg-rose-500/20 text-rose-300'
+                                    }`}
+                                  >
+                                    {ovrDelta > 0 ? `+${ovrDelta}` : ovrDelta} OVR
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-sky-300">
+                                Loaned to {world.clubs[op.clubId]?.name ?? 'Club'} • {op.seasonApps} Apps •{' '}
+                                {op.seasonGoals}G {op.seasonAssists}A • Avg {avgRat}
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => {
+                                const res = recallLoanedPlayer(world, op.id);
+                                setFeedback({ ok: res.accepted, text: res.message });
+                                if (res.accepted) onUpdateWorld(res.world);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] cursor-pointer shrink-0"
+                            >
+                              Recall
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

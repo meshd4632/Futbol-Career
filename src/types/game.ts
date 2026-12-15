@@ -220,6 +220,10 @@ export interface Fixture {
   roundLabel: string;
   week: number;
   day?: number; // 1..365 (July 1 -> June 30)
+  tieId?: string;
+  leg?: 1 | 2;
+  firstLegHomeGoals?: number;
+  firstLegAwayGoals?: number;
   homeClubId: string;
   awayClubId: string;
   played: boolean;
@@ -455,6 +459,35 @@ export interface WorldRecords {
   youngestScorer?: { playerName: string; clubName: string; age: number; season: number };
 }
 
+export interface HeadToHeadRecord {
+  clubAId: string;
+  clubBId: string;
+  aWins: number;
+  bWins: number;
+  draws: number;
+  aGoals: number;
+  bGoals: number;
+  lastScore?: string;
+  lastWinnerId?: string | 'DRAW';
+  lastSeason?: number;
+}
+
+export interface ClubAllTimePlayerStat {
+  playerId: string;
+  playerName: string;
+  goals: number;
+  assists: number;
+  apps: number;
+}
+
+export interface ClubRecords {
+  topScorer?: ClubAllTimePlayerStat;
+  mostApps?: ClubAllTimePlayerStat;
+  topAssister?: ClubAllTimePlayerStat;
+  biggestWin?: { opponentName: string; score: string; margin: number; season: number };
+  playerTotals?: Record<string, ClubAllTimePlayerStat>;
+}
+
 export interface ManagerCareerState {
   clubId: string;
   managerName: string;
@@ -496,6 +529,9 @@ export interface ManagerCareerState {
   boardObjective?: BoardObjective;
   clubAwardsHistory?: ClubAwardWinner[];
   captainId?: string;
+  penaltyTakerId?: string;
+  freeKickTakerId?: string;
+  cornerTakerId?: string;
   tacticalPresets?: TacticalPreset[];
   preseasonTourPickedSeason?: number;
   preseasonTourRegion?: PreseasonTourRegion;
@@ -504,6 +540,13 @@ export interface ManagerCareerState {
   midSeasonReviewedSeason?: number;
   negotiationCooldowns?: Record<string, number>;
   isSacked?: boolean;
+  preContracts?: {
+    playerId: string;
+    toClubId: string;
+    wage: number;
+    contractYears: number;
+    squadRole: SquadRole;
+  }[];
 }
 
 export interface PlayerCareerState {
@@ -583,6 +626,8 @@ export interface WorldState {
   managerCareer?: ManagerCareerState;
   news: NewsItem[];
   records?: WorldRecords;
+  headToHead?: Record<string, HeadToHeadRecord>;
+  clubRecords?: Record<string, ClubRecords>;
   lastMatchReport?: Fixture;
   preseasonTournamentAwardedSeason?: number;
   lastSeasonSummary?: {
@@ -703,4 +748,6 @@ export interface LiveMatchState {
   managerSubsUsed?: number;
   lastShoutMinute?: number;
   lastShoutLabel?: string;
+  teamTalkUsedPreMatch?: boolean;
+  teamTalkUsedHalftime?: boolean;
 }

@@ -216,9 +216,15 @@ export function quickSimFixture(fixture: Fixture, world: WorldState): Fixture {
     (fixture.competitionType === 'WORLD_CUP' && !fixture.roundLabel.includes('Group')) ||
     (fixture.competitionType === 'CLUB_WORLD_CUP' && !fixture.roundLabel.includes('Group'));
 
-  if (isKnockout && homeGoals === awayGoals) {
-    const homePenProb = clamp(0.5 + (home.ovr - away.ovr) * 0.015, 0.35, 0.65);
-    penaltyWinnerId = Math.random() < homePenProb ? home.id : away.id;
+  if (isKnockout && fixture.leg !== 1) {
+    const isAggDraw =
+      fixture.leg === 2
+        ? homeGoals + (fixture.firstLegAwayGoals ?? 0) === awayGoals + (fixture.firstLegHomeGoals ?? 0)
+        : homeGoals === awayGoals;
+    if (isAggDraw) {
+      const homePenProb = clamp(0.5 + (home.ovr - away.ovr) * 0.015, 0.35, 0.65);
+      penaltyWinnerId = Math.random() < homePenProb ? home.id : away.id;
+    }
   }
 
   const midDiff = homeEff.midfield - awayEff.midfield;
@@ -556,6 +562,17 @@ function createKeyMoment(
       choices: [
         { id: 'burn', label: 'Burn Defender for Pace', description: 'Knock it past the fullback and sprint.', statUsed: 'pac', difficulty: 62, riskLevel: 'Balanced' },
         { id: 'cross', label: 'Whip Early Cross', description: 'Bend an inviting ball into the six-yard box.', statUsed: 'pas', difficulty: 60, riskLevel: 'Balanced' },
+      ],
+    },
+    {
+      id,
+      minute,
+      title: 'Free-Kick Opportunity!',
+      situation: `You earn a dangerous free kick 22 yards from ${oppClub.shortName}'s goal, dead center!`,
+      category: 'SET_PIECE',
+      choices: [
+        { id: 'finesse', label: 'Curl Over the Wall', description: 'Aim for the top corner with whip and dip.', statUsed: 'sho', difficulty: 66, riskLevel: 'High Risk' },
+        { id: 'layoff', label: 'Quick Layoff Routine', description: 'Tap it sideways for a teammate to strike.', statUsed: 'pas', difficulty: 52, riskLevel: 'Safe' },
       ],
     },
   ];
@@ -1015,6 +1032,14 @@ export function advanceMatchMinute(state: LiveMatchState, world: WorldState): Li
         next.userPerf.shotsOnTarget += 1;
         next.userPerf.rating = clamp(Number((next.userPerf.rating + 0.9).toFixed(1)), 4, 10);
       }
+      const scorerName = scorer?.name ?? attClub.shortName;
+      const goalLines = [
+        `GOAL! ${scorerName} finds the net for ${attClub.name}!`,
+        `GOAL! Clinical finish by ${scorerName}—the ${attClub.shortName} fans erupt!`,
+        `GOAL! ${scorerName} latches onto the cutback and rifles it into the bottom corner for ${attClub.name}!`,
+        `GOAL! A sweeping move from ${attClub.shortName} is capped off in style by ${scorerName}!`,
+        `GOAL! ${scorerName} rises highest and powers a header past the keeper for ${attClub.name}!`,
+      ];
       next.events.push({
         id: uid('evt'),
         minute: nextMin,
@@ -1022,7 +1047,7 @@ export function advanceMatchMinute(state: LiveMatchState, world: WorldState): Li
         teamId: attClub.id,
         playerId: scorer?.id,
         highlight: true,
-        text: `GOAL! ${scorer?.name ?? attClub.shortName} finds the net for ${attClub.name}!`,
+        text: pick(goalLines),
       });
     } else {
       const onTarget = Math.random() < 0.45;
@@ -1030,29 +1055,48 @@ export function advanceMatchMinute(state: LiveMatchState, world: WorldState): Li
         if (isHomeAttack) next.homeShotsOnTarget += 1;
         else next.awayShotsOnTarget += 1;
       }
+      const saveLines = [
+        `${attClub.shortName} test the goalkeeper with a fierce strike, but it's tipped over!`,
+        `Big save! ${attClub.shortName} fire low toward the corner, only for the keeper to parry it wide.`,
+        `Acrobatic stop! The keeper flies across goal to deny ${attClub.shortName}'s curling effort.`,
+        `${attClub.shortName} unleash a venomous long-range shot, beaten away at full stretch!`,
+      ];
+      const missLines = [
+        `${attClub.shortName} work a neat opening, though the final effort drifts off target.`,
+        `Close! ${attClub.shortName} rattle the woodwork from the edge of the box!`,
+        `${attClub.shortName} carve out space in the area, but the snatched finish sails over the bar.`,
+        `A teasing cross flashes across goal—${attClub.shortName} are inches away from a tap-in!`,
+      ];
       next.events.push({
         id: uid('evt'),
         minute: nextMin,
         type: onTarget ? 'SAVE' : 'MISS',
         teamId: attClub.id,
-        text: onTarget
-          ? `${attClub.shortName} test the goalkeeper with a fierce strike, but it's tipped over!`
-          : `${attClub.shortName} work a neat opening, though the final effort drifts off target.`,
+        text: onTarget ? pick(saveLines) : pick(missLines),
       });
     }
   } else if (eventRoll < 0.175) {
     const team = Math.random() < 0.5 ? state.homeClub : state.awayClub;
     const player = pickScorer(team, world.players);
     const isRed = Math.random() < 0.04;
+    const pName = player?.name ?? team.shortName;
+    const yellowLines = [
+      `Yellow card shown to ${pName} for a late tactical foul.`,
+      `Booking for ${pName} (${team.shortName}) after hauling down a breaking attacker.`,
+      `The referee reaches into his pocket—${pName} is cautioned for a mistimed sliding challenge.`,
+      `${pName} goes into the book for persistent midfield fouls.`,
+    ];
+    const redLines = [
+      `RED CARD! ${pName} is sent off for a reckless two-footed challenge!`,
+      `RED CARD! ${pName} (${team.shortName}) sees straight red for denying a clear goalscoring opportunity!`,
+    ];
     next.events.push({
       id: uid('evt'),
       minute: nextMin,
       type: isRed ? 'CARD_RED' : 'CARD_YELLOW',
       teamId: team.id,
       highlight: isRed,
-      text: isRed
-        ? `RED CARD! ${player?.name ?? team.shortName} is sent off for a reckless challenge!`
-        : `Yellow card shown to ${player?.name ?? team.shortName} for a late tactical foul.`,
+      text: isRed ? pick(redLines) : pick(yellowLines),
     });
 
     if (isRed) {
@@ -1157,6 +1201,62 @@ export function issueTouchlineShout(
         teamId: userClub.id,
         highlight: true,
         text: cfg.msg,
+      },
+    ],
+  };
+}
+
+export type TeamTalkType = 'CALM' | 'PASSION' | 'NO_PRESSURE' | 'DEMAND_RESPONSE';
+
+export function applyTeamTalk(state: LiveMatchState, talk: TeamTalkType): LiveMatchState {
+  const isPre = state.status === 'PRE_MATCH';
+  const isHt = state.status === 'HALFTIME';
+  if (!isPre && !isHt) return state;
+  if (isPre && state.teamTalkUsedPreMatch) return state;
+  if (isHt && state.teamTalkUsedHalftime) return state;
+
+  const dir = state.userTeamSide === 'HOME' ? 1 : -1;
+  const userClub = state.userTeamSide === 'HOME' ? state.homeClub : state.awayClub;
+  const userGoals = state.userTeamSide === 'HOME' ? state.homeGoals : state.awayGoals;
+  const oppGoals = state.userTeamSide === 'HOME' ? state.awayGoals : state.homeGoals;
+  const trailing = userGoals < oppGoals;
+
+  const meta: Record<TeamTalkType, { boost: number; text: string }> = {
+    CALM: {
+      boost: 10,
+      text: `DRESSING ROOM: Manager keeps ${userClub.shortName} calm and focused on the game plan.`,
+    },
+    PASSION: {
+      boost: state.isDerby ? 22 : 15,
+      text: `DRESSING ROOM: Manager delivers a passionate speech — ${userClub.shortName} are fired up!`,
+    },
+    NO_PRESSURE: {
+      boost: 12,
+      text: `DRESSING ROOM: Manager takes the pressure off ${userClub.shortName}, telling them to play with freedom.`,
+    },
+    DEMAND_RESPONSE: {
+      boost: trailing ? 24 : 8,
+      text: trailing
+        ? `DRESSING ROOM: Manager demands an immediate response from ${userClub.shortName} — the squad looks determined!`
+        : `DRESSING ROOM: Manager warns ${userClub.shortName} not to get complacent.`,
+    },
+  };
+
+  const cfg = meta[talk];
+  return {
+    ...state,
+    momentum: clamp(state.momentum + dir * cfg.boost, -100, 100),
+    teamTalkUsedPreMatch: isPre ? true : state.teamTalkUsedPreMatch,
+    teamTalkUsedHalftime: isHt ? true : state.teamTalkUsedHalftime,
+    events: [
+      ...state.events,
+      {
+        id: uid('evt'),
+        minute: Math.max(0, state.minute),
+        type: 'COMMENTARY',
+        teamId: userClub.id,
+        highlight: true,
+        text: cfg.text,
       },
     ],
   };

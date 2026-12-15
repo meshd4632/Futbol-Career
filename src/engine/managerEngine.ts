@@ -3469,6 +3469,15 @@ export interface OpponentScoutingBrief {
   recentForm: ('W' | 'D' | 'L')[];
   topScorer?: { name: string; goals: number; position: string; ovr: number };
   tacticalEdge: string;
+  h2h?: {
+    played: number;
+    wins: number;
+    draws: number;
+    losses: number;
+    gf: number;
+    ga: number;
+    lastResult?: string;
+  };
 }
 
 export function getOpponentScoutingBrief(
@@ -3525,6 +3534,32 @@ export function getOpponentScoutingBrief(
     tacticalEdge = `Caution: Their ${oppStyle} can trouble your ${myStyle}`;
   }
 
+  const [clubAId, clubBId] = userClubId < oppId ? [userClubId, oppId] : [oppId, userClubId];
+  const h2hRec = world.headToHead?.[`${clubAId}::${clubBId}`];
+  let h2h: OpponentScoutingBrief['h2h'];
+  if (h2hRec) {
+    const isUserA = userClubId === clubAId;
+    const wins = isUserA ? h2hRec.aWins : h2hRec.bWins;
+    const losses = isUserA ? h2hRec.bWins : h2hRec.aWins;
+    const gf = isUserA ? h2hRec.aGoals : h2hRec.bGoals;
+    const ga = isUserA ? h2hRec.bGoals : h2hRec.aGoals;
+    const lastOutcome =
+      h2hRec.lastWinnerId === 'DRAW'
+        ? 'D'
+        : h2hRec.lastWinnerId === userClubId
+        ? 'W'
+        : 'L';
+    h2h = {
+      played: wins + h2hRec.draws + losses,
+      wins,
+      draws: h2hRec.draws,
+      losses,
+      gf,
+      ga,
+      lastResult: h2hRec.lastScore ? `${lastOutcome} ${h2hRec.lastScore} (S${h2hRec.lastSeason})` : undefined,
+    };
+  }
+
   return {
     opponentId: oppId,
     opponentName: oppClub.name,
@@ -3533,6 +3568,7 @@ export function getOpponentScoutingBrief(
       ? { name: top.name, goals: top.seasonGoals, position: top.position, ovr: top.ovr }
       : undefined,
     tacticalEdge,
+    h2h,
   };
 }
 
@@ -3556,6 +3592,89 @@ export function setClubCaptain(world: WorldState, playerId: string): WorldState 
       captainId: playerId,
     },
   };
+}
+
+export function setSetPieceTakers(
+  world: WorldState,
+  takers: { penaltyTakerId?: string; freeKickTakerId?: string; cornerTakerId?: string }
+): WorldState {
+  if (!world.managerCareer) return world;
+  return {
+    ...world,
+    managerCareer: {
+      ...world.managerCareer,
+      penaltyTakerId: takers.penaltyTakerId ?? world.managerCareer.penaltyTakerId,
+      freeKickTakerId: takers.freeKickTakerId ?? world.managerCareer.freeKickTakerId,
+      cornerTakerId: takers.cornerTakerId ?? world.managerCareer.cornerTakerId,
+    },
+  };
+}
+
+export function signPreContract(
+  world: WorldState,
+  playerId: string,
+  offeredWage?: number,
+  contractYears = 3,
+  squadRole: SquadRole = 'Rotation'
+): { world: WorldState; error?: string } {
+  if (!world.managerCareer) return { world, error: 'Manager mode required.' };
+  const club = world.clubs[world.managerCareer.clubId];
+  const player = world.players[playerId];
+  if (!club || !player) return { world, error: 'Player or club not found.' };
+  if (player.clubId === club.id) return { world, error: 'Player is already at your club.' };
+  if (player.contractYears > 1) {
+    return { world, error: 'Pre-contracts are only available for players in the final year of their deal.' };
+  }
+  const existing = world.managerCareer.preContracts ?? [];
+  if (existing.some((pc) => pc.playerId === playerId)) {
+    return { world, error: 'You have already agreed a pre-contract with this player.' };
+  }
+
+  const wage = offeredWage ?? Math.max(player.wage, Math.round(player.wage * 1.1));
+  if (wage < Math.round(player.wage * 0.85)) {
+    return { world, error: `${player.name} rejected the wage offer (wants at least $${Math.round(player.wage * 0.85).toLocaleString()}/wk).` };
+  }
+
+  const nextWorld: WorldState = {
+    ...world,
+    managerCareer: {
+      ...world.managerCareer,
+      preContracts: [
+        ...existing,
+        {
+          playerId,
+          toClubId: club.id,
+          wage,
+          contractYears,
+          squadRole,
+        },
+      ],
+      notifications: [
+        {
+          id: uid('mnot'),
+          week: world.currentWeek,
+          season: world.season,
+          category: 'CONTRACT',
+          title: `Pre-Contract Agreed: ${player.name}`,
+          body: `${player.name} (${player.ovr} OVR) will join ${club.name} on a free transfer at the start of next season.`,
+        },
+        ...(world.managerCareer.notifications ?? []).slice(0, 19),
+      ],
+    },
+    news: [
+      {
+        id: uid('news'),
+        week: world.currentWeek,
+        season: world.season,
+        category: 'TRANSFER',
+        headline: `BOSMAN DEAL: ${club.name} agree pre-contract with ${player.name}`,
+        body: `${player.name} will join ${club.name} on a free transfer when his current contract expires at the end of the season.`,
+      },
+      ...world.news.slice(0, 25),
+    ],
+  };
+
+  return { world: nextWorld };
 }
 
 export function getDressingRoomAtmosphere(world: WorldState): {

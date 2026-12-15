@@ -58,6 +58,12 @@ export const CareerWizard: React.FC<CareerWizardProps> = ({
   const [playstyle, setPlaystyle] = useState<Playstyle>('Balanced');
   const [startingLeagueId, setStartingLeagueId] = useState<string>('eng-1');
   const [startingClubIndex, setStartingClubIndex] = useState<number>(0);
+  const [useCustomClub, setUseCustomClub] = useState<boolean>(false);
+  const [customClubName, setCustomClubName] = useState<string>('');
+  const [customShortName, setCustomShortName] = useState<string>('');
+  const [customPrimaryColor, setCustomPrimaryColor] = useState<string>('#10b981');
+  const [customSecondaryColor, setCustomSecondaryColor] = useState<string>('#0f172a');
+  const [customStadium, setCustomStadium] = useState<string>('');
 
   const leaguePreviews = getStarterLeaguesPreview();
   const maxAllowedClubRep = managerReputation;
@@ -152,6 +158,16 @@ export const CareerWizard: React.FC<CareerWizardProps> = ({
         startingLeagueId: selectedLeagueGroup?.league.id,
         startingClubIndex: resolvedClubIdx,
         managerReputation,
+        customClub:
+          useCustomClub && customClubName.trim()
+            ? {
+                name: customClubName.trim(),
+                shortName: customShortName.trim().toUpperCase().slice(0, 3),
+                primaryColor: customPrimaryColor,
+                secondaryColor: customSecondaryColor,
+                stadium: customStadium.trim(),
+              }
+            : undefined,
       },
       targetSlot
     );
@@ -603,6 +619,87 @@ export const CareerWizard: React.FC<CareerWizardProps> = ({
                 ))}
               </select>
             </div>
+          </div>
+
+          {/* Optional Create-a-Club Customization */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                  Create-a-Club (Customize Starting Club)
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Replace the selected club&apos;s identity with your own custom name, badge colors, and stadium.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUseCustomClub((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  useCustomClub
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 border border-slate-700'
+                }`}
+              >
+                {useCustomClub ? 'Enabled' : 'Customize'}
+              </button>
+            </div>
+
+            {useCustomClub && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-slate-800">
+                <div className="lg:col-span-2">
+                  <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Club Name</label>
+                  <input
+                    type="text"
+                    value={customClubName}
+                    onChange={(e) => setCustomClubName(e.target.value)}
+                    placeholder="e.g. Metro United FC"
+                    className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">3-Letter Code</label>
+                  <input
+                    type="text"
+                    maxLength={3}
+                    value={customShortName}
+                    onChange={(e) => setCustomShortName(e.target.value.toUpperCase())}
+                    placeholder="MUN"
+                    className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Stadium</label>
+                  <input
+                    type="text"
+                    value={customStadium}
+                    onChange={(e) => setCustomStadium(e.target.value)}
+                    placeholder="Metro Arena"
+                    className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Primary</label>
+                    <input
+                      type="color"
+                      value={customPrimaryColor}
+                      onChange={(e) => setCustomPrimaryColor(e.target.value)}
+                      className="w-full h-8 rounded bg-slate-900 border border-slate-700 cursor-pointer"
+                    />
+                  </div>
+                  <div className="flex-1">
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Accent</label>
+                    <input
+                      type="color"
+                      value={customSecondaryColor}
+                      onChange={(e) => setCustomSecondaryColor(e.target.value)}
+                      className="w-full h-8 rounded bg-slate-900 border border-slate-700 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800">

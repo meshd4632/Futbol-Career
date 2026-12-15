@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import type { LiveMatchState, UnitSystem, WorldState } from './types/game';
 import { createNewWorld, type CreateCareerConfig } from './data/worldGenerator';
 import { initLiveMatch, quickSimFixture } from './engine/matchEngine';
@@ -11,7 +11,12 @@ import {
   startNextSeason,
 } from './engine/seasonEngine';
 import { getManagerAlertCount, getOpponentScoutingBrief } from './engine/managerEngine';
-import { answerPostMatchInterview, retireCareer } from './engine/playerProgression';
+import {
+  answerPostMatchInterview,
+  getRetirementManagerOptions,
+  retireCareer,
+  transitionRetiredPlayerToManager,
+} from './engine/playerProgression';
 import { ALL_TIME_LEGENDS, calculateLegacyScore, getDerbyInfo, getLegacyTier } from './data/careerExtras';
 import {
   formatMoney,
@@ -36,15 +41,41 @@ import {
 import { CareerWizard } from './components/CareerWizard';
 import { PlayerCard } from './components/PlayerCard';
 import { ClubBadge } from './components/ClubBadge';
-import { MatchDayView } from './components/MatchDayView';
-import { CompetitionsView } from './components/CompetitionsView';
-import { TrainingAndAttributesView } from './components/TrainingAndAttributesView';
-import { TransfersAndCareerView } from './components/TransfersAndCareerView';
-import { LifestyleAndLegacyView } from './components/LifestyleAndLegacyView';
-import { ManagerDashboard, type ManagerTab } from './components/ManagerDashboard';
-import { EndOfSeasonModal } from './components/EndOfSeasonModal';
-import { CalendarModal } from './components/CalendarModal';
-import { PostMatchReportModal } from './components/PostMatchReportModal';
+import type { ManagerTab } from './components/ManagerDashboard';
+
+const MatchDayView = lazy(() =>
+  import('./components/MatchDayView').then((m) => ({ default: m.MatchDayView }))
+);
+const CompetitionsView = lazy(() =>
+  import('./components/CompetitionsView').then((m) => ({ default: m.CompetitionsView }))
+);
+const TrainingAndAttributesView = lazy(() =>
+  import('./components/TrainingAndAttributesView').then((m) => ({
+    default: m.TrainingAndAttributesView,
+  }))
+);
+const TransfersAndCareerView = lazy(() =>
+  import('./components/TransfersAndCareerView').then((m) => ({
+    default: m.TransfersAndCareerView,
+  }))
+);
+const LifestyleAndLegacyView = lazy(() =>
+  import('./components/LifestyleAndLegacyView').then((m) => ({
+    default: m.LifestyleAndLegacyView,
+  }))
+);
+const ManagerDashboard = lazy(() =>
+  import('./components/ManagerDashboard').then((m) => ({ default: m.ManagerDashboard }))
+);
+const EndOfSeasonModal = lazy(() =>
+  import('./components/EndOfSeasonModal').then((m) => ({ default: m.EndOfSeasonModal }))
+);
+const CalendarModal = lazy(() =>
+  import('./components/CalendarModal').then((m) => ({ default: m.CalendarModal }))
+);
+const PostMatchReportModal = lazy(() =>
+  import('./components/PostMatchReportModal').then((m) => ({ default: m.PostMatchReportModal }))
+);
 import {
   AlertTriangle,
   Award,
@@ -77,7 +108,7 @@ const POSITION_ORDER: Record<string, number> = {
 
 migrateLegacySaveIfNeeded();
 
-export function App() {
+function AppInner() {
   const [activeSlot, setActiveSlot] = useState<SaveSlotId>(() => getActiveSlot());
   const [world, setWorld] = useState<WorldState | null>(() => loadSlotWorld(getActiveSlot()));
   const [showWizard, setShowWizard] = useState<boolean>(() => !loadSlotWorld(getActiveSlot()));
@@ -179,11 +210,21 @@ export function App() {
     const isKnockout =
       finalState.fixture.competitionType === 'DOMESTIC_CUP' ||
       (finalState.fixture.competitionType === 'CONTINENTAL_CUP' &&
-        !finalState.fixture.roundLabel.includes('Group'));
+        !finalState.fixture.roundLabel.includes('Group') &&
+        !finalState.fixture.roundLabel.includes('League Phase')) ||
+      (finalState.fixture.competitionType === 'WORLD_CUP' && !finalState.fixture.roundLabel.includes('Group')) ||
+      (finalState.fixture.competitionType === 'CLUB_WORLD_CUP' && !finalState.fixture.roundLabel.includes('Group'));
 
     let penaltyWinnerId: string | undefined;
-    if (isKnockout && finalState.homeGoals === finalState.awayGoals) {
-      penaltyWinnerId = Math.random() < 0.5 ? finalState.homeClub.id : finalState.awayClub.id;
+    if (isKnockout && finalState.fixture.leg !== 1) {
+      const isAggDraw =
+        finalState.fixture.leg === 2
+          ? finalState.homeGoals + (finalState.fixture.firstLegAwayGoals ?? 0) ===
+            finalState.awayGoals + (finalState.fixture.firstLegHomeGoals ?? 0)
+          : finalState.homeGoals === finalState.awayGoals;
+      if (isAggDraw) {
+        penaltyWinnerId = Math.random() < 0.5 ? finalState.homeClub.id : finalState.awayClub.id;
+      }
     }
 
     const goalScorers = finalState.events
@@ -409,6 +450,50 @@ export function App() {
               </div>
             </div>
           )}
+
+          {(() => {
+            const { startingRep, options } = getRetirementManagerOptions(world);
+            if (options.length === 0) return null;
+            return (
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-emerald-500/30 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                      <Briefcase className="w-3.5 h-3.5" /> Continue as a Manager
+                    </div>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Step into the dugout in this same world (keeps all regens, histories & records). Starting Manager Rep:{' '}
+                      <strong className="text-emerald-300">{startingRep}</strong>
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {options.map((opt) => (
+                    <button
+                      key={opt.club.id}
+                      onClick={() => {
+                        setWorld(transitionRetiredPlayerToManager(world, opt.club.id));
+                        setManagerTab('HUB');
+                      }}
+                      className="text-left p-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-emerald-500/50 transition cursor-pointer flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ClubBadge club={opt.club} size="sm" />
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-white truncate">{opt.club.name}</div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {opt.leagueName} • OVR {opt.club.ovr}
+                          </div>
+                          <div className="text-[10px] text-emerald-300/90 mt-0.5 line-clamp-1">{opt.reason}</div>
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-black text-emerald-400 shrink-0">Take Job →</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="flex justify-end pt-2 border-t border-slate-800">
             <button
@@ -1064,6 +1149,17 @@ export function App() {
                                 • Threat: <strong>{brief.topScorer.name}</strong> ({brief.topScorer.goals}G)
                               </span>
                             )}
+                            {brief.h2h && brief.h2h.played > 0 && (
+                              <span className="text-slate-300">
+                                • H2H:{' '}
+                                <strong className="text-emerald-300">{brief.h2h.wins}W</strong>-
+                                <strong className="text-amber-300">{brief.h2h.draws}D</strong>-
+                                <strong className="text-rose-300">{brief.h2h.losses}L</strong>
+                                {brief.h2h.lastResult && (
+                                  <span className="text-slate-400"> (Last: {brief.h2h.lastResult})</span>
+                                )}
+                              </span>
+                            )}
                           </div>
                           <span className="text-sky-300 font-semibold">{brief.tacticalEdge}</span>
                         </div>
@@ -1241,6 +1337,20 @@ export function App() {
         />
       )}
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#060913] text-slate-300 flex items-center justify-center text-sm font-bold">
+          Loading Futbol FC...
+        </div>
+      }
+    >
+      <AppInner />
+    </Suspense>
   );
 }
 

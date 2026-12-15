@@ -929,6 +929,56 @@ export const CompetitionsView: React.FC<CompetitionsViewProps> = ({ world }) => 
             )}
           </div>
         </div>
+
+        {(() => {
+          const userClub = world.clubs[userClubId];
+          const clubRec = world.clubRecords?.[userClubId];
+          if (!userClub) return null;
+          return (
+            <div className="mt-4 pt-4 border-t border-slate-800">
+              <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300 mb-2.5 flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5" /> {userClub.name} All-Time Club Records
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">All-Time Top Scorer</div>
+                  <div className="font-black text-white mt-1">
+                    {clubRec?.topScorer
+                      ? `${clubRec.topScorer.playerName} (${clubRec.topScorer.goals}G)`
+                      : 'No record yet'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Most Appearances</div>
+                  <div className="font-black text-white mt-1">
+                    {clubRec?.mostApps
+                      ? `${clubRec.mostApps.playerName} (${clubRec.mostApps.apps} apps)`
+                      : 'No record yet'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Top Assister</div>
+                  <div className="font-black text-white mt-1">
+                    {clubRec?.topAssister && clubRec.topAssister.assists > 0
+                      ? `${clubRec.topAssister.playerName} (${clubRec.topAssister.assists}A)`
+                      : 'No record yet'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Club Biggest Win</div>
+                  <div className="font-black text-white mt-1">
+                    {clubRec?.biggestWin
+                      ? `${clubRec.biggestWin.score} vs ${clubRec.biggestWin.opponentName}`
+                      : 'No record yet'}
+                  </div>
+                  {clubRec?.biggestWin && (
+                    <div className="text-[11px] text-slate-400">Season {clubRec.biggestWin.season}</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
