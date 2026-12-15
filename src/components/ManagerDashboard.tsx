@@ -7,7 +7,6 @@ import {
   type TransferNegotiationSession,
   ALL_ARCHETYPES,
   ALL_POSITIONS,
-  PRESEASON_TOURS,
   SQUAD_ROLES,
   STADIUM_TIERS,
   YOUTH_ACADEMY_SIGNING_FEE,
@@ -38,6 +37,7 @@ import {
   getDressingRoomAtmosphere,
   getFormationFitSummary,
   getOpponentScoutingBrief,
+  getPreseasonToursForWorld,
   getScoutingMissionCost,
   getTrainingFocusDescription,
   getTrainingFocusOptions,
@@ -605,7 +605,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                   </div>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {PRESEASON_TOURS.map((tour) => (
+                  {getPreseasonToursForWorld(world).map((tour) => (
                     <button
                       key={tour.region}
                       onClick={() => onUpdateWorld(selectPreseasonTour(world, tour.region))}

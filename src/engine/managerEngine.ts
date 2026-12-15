@@ -20,7 +20,7 @@ import type {
   WorldState,
   YouthScout,
 } from '../types/game';
-import { PLAYSTYLES } from '../data/worldGenerator';
+import { buildPreseasonFixtures, PLAYSTYLES } from '../data/worldGenerator';
 import { RECOGNIZED_NATIONALITIES } from '../data/nationalities';
 import {
   calculateMarketValue,
@@ -3791,15 +3791,102 @@ export const PRESEASON_TOURS: {
   },
 ];
 
+export function getPreseasonToursForWorld(world: WorldState) {
+  const clubId = world.managerCareer?.clubId;
+  const league = clubId ? world.leagues.find((l) => l.clubIds.includes(clubId)) : undefined;
+  const tier = league?.tier ?? 1;
+  const feeScale = tier === 1 ? 1 : tier === 2 ? 0.5 : tier === 3 ? 0.25 : 0.15;
+
+  const titlesByTier: Record<number, { region: PreseasonTourRegion; title: string; subtitle: string; tourLabel: string }[]> = {
+    1: [
+      {
+        region: 'EUROPE',
+        title: 'European Champions Cup',
+        subtitle: 'Preseason friendlies vs similar-strength European clubs • Low travel fatigue',
+        tourLabel: 'European Preseason Cup',
+      },
+      {
+        region: 'NORTH_AMERICA',
+        title: 'North America Summer Series',
+        subtitle: 'Balanced commercial tour vs comparable clubs • Strong ticket & merch exposure',
+        tourLabel: 'North America Summer Series',
+      },
+      {
+        region: 'ASIA',
+        title: 'Asia-Pacific Mega Tour',
+        subtitle: 'Maximum commercial payout & global fan growth vs similar-tier opposition',
+        tourLabel: 'Asia-Pacific Preseason Tour',
+      },
+    ],
+    2: [
+      {
+        region: 'EUROPE',
+        title: 'Continental Challenger Cup',
+        subtitle: 'Sharp preseason tests against similar-level second-tier sides',
+        tourLabel: 'Continental Challenger Cup',
+      },
+      {
+        region: 'NORTH_AMERICA',
+        title: 'Americas Invitational Series',
+        subtitle: 'Balanced summer tour vs comparable clubs • Solid commercial boost',
+        tourLabel: 'Americas Invitational Series',
+      },
+      {
+        region: 'ASIA',
+        title: 'Pacific Development Cup',
+        subtitle: 'Highest second-tier payout & international fan growth',
+        tourLabel: 'Pacific Development Cup',
+      },
+    ],
+  };
+
+  const tier3List = [
+    {
+      region: 'EUROPE' as PreseasonTourRegion,
+      title: 'Regional Preseason Shield',
+      subtitle: 'Local friendlies vs similar lower-tier clubs • Ideal tactical tune-up',
+      tourLabel: 'Regional Preseason Shield',
+    },
+    {
+      region: 'NORTH_AMERICA' as PreseasonTourRegion,
+      title: 'Lower-League Summer Trophy',
+      subtitle: 'Competitive matches against comparable clubs • Modest gate boost',
+      tourLabel: 'Lower-League Summer Trophy',
+    },
+    {
+      region: 'ASIA' as PreseasonTourRegion,
+      title: 'International Friendly Cup',
+      subtitle: 'Best lower-tier commercial prize & supporter growth',
+      tourLabel: 'International Friendly Cup',
+    },
+  ];
+
+  const templates = tier === 1 ? titlesByTier[1] : tier === 2 ? titlesByTier[2] : tier3List;
+  return PRESEASON_TOURS.map((base) => {
+    const custom = templates.find((t) => t.region === base.region) ?? base;
+    return {
+      ...base,
+      title: custom.title,
+      subtitle: custom.subtitle,
+      tourLabel: custom.tourLabel,
+      fee: Math.round(base.fee * feeScale),
+    };
+  });
+}
+
 export function selectPreseasonTour(world: WorldState, region: PreseasonTourRegion): WorldState {
   if (!world.managerCareer) return world;
   const club = world.clubs[world.managerCareer.clubId];
-  const tour = PRESEASON_TOURS.find((t) => t.region === region);
+  const tours = getPreseasonToursForWorld(world);
+  const tour = tours.find((t) => t.region === region);
   if (!club || !tour) return world;
 
-  const updatedPreseason = (world.preseasonFixtures ?? []).map((f) =>
-    !f.played ? { ...f, competitionName: tour.tourLabel } : f
-  );
+  const anyPlayed = (world.preseasonFixtures ?? []).some((f) => f.played);
+  const updatedPreseason = anyPlayed
+    ? (world.preseasonFixtures ?? []).map((f) =>
+        !f.played ? { ...f, competitionName: tour.tourLabel } : f
+      )
+    : buildPreseasonFixtures(club.id, world.clubs, { region, tournamentName: tour.tourLabel });
 
   return {
     ...world,

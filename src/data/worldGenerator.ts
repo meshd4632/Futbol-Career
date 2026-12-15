@@ -1484,12 +1484,35 @@ export function getStarterLeaguesPreview(): {
 
 export function buildPreseasonFixtures(
   clubId: string,
-  clubs: Record<string, Club>
+  clubs: Record<string, Club>,
+  options?: { region?: 'EUROPE' | 'NORTH_AMERICA' | 'ASIA'; tournamentName?: string }
 ): Fixture[] {
-  const pool = Object.values(clubs).filter((c) => c.id !== clubId && c.leagueId !== 'intl');
+  const userClub = clubs[clubId];
+  const pool = Object.values(clubs).filter(
+    (c) => c.id !== clubId && c.leagueId !== 'intl' && c.leagueId !== 'international'
+  );
   if (pool.length < 7) return [];
-  const opponents = shuffle(pool).slice(0, 7).map((c) => c.id);
+
+  const targetOvr = userClub?.ovr ?? 70;
+  const regionCountries: Record<string, Set<string>> = {
+    NORTH_AMERICA: new Set(['USA', 'Mexico']),
+    ASIA: new Set(['Japan', 'Saudi Arabia']),
+    EUROPE: new Set(['England', 'Spain', 'Germany', 'Italy', 'France', 'Netherlands', 'Portugal', 'Belgium', 'Turkey', 'Scotland']),
+  };
+  const preferredCountries = options?.region ? regionCountries[options.region] : undefined;
+
+  const rankedBySkill = [...pool].sort((a, b) => {
+    const aRegionBonus = preferredCountries?.has(a.country) ? -2 : 0;
+    const bRegionBonus = preferredCountries?.has(b.country) ? -2 : 0;
+    const aDiff = Math.abs(a.ovr - targetOvr) + aRegionBonus;
+    const bDiff = Math.abs(b.ovr - targetOvr) + bRegionBonus;
+    return aDiff - bDiff;
+  });
+
+  const similarSkillPool = rankedBySkill.slice(0, Math.min(20, rankedBySkill.length));
+  const opponents = shuffle(similarSkillPool).slice(0, 7).map((c) => c.id);
   const participants = [clubId, ...opponents]; // 8 clubs total
+  const compName = options?.tournamentName ?? 'Pre-Season Tournament';
 
   // 3 rounds of 4 matches each using circle method on 8 teams
   const fixed = participants[0];
@@ -1510,7 +1533,7 @@ export function buildPreseasonFixtures(
         week,
         day,
         competitionId: 'preseason',
-        competitionName: 'Pre-Season Tournament',
+        competitionName: compName,
         competitionType: 'PRESEASON',
         round: r + 1,
         roundLabel: `Matchday ${r + 1}`,

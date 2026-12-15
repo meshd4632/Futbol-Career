@@ -1364,8 +1364,63 @@ export function advanceDay(
   if (nextWorld.preseasonFixtures) {
     nextWorld.preseasonFixtures = nextWorld.preseasonFixtures.map((f) => {
       if (!isToday(f) || f.played) return f;
-      if (userPlayedFixture && f.id === userPlayedFixture.id) return userPlayedFixture;
-      return quickSimFixture(f, nextWorld);
+      const done =
+        userPlayedFixture && f.id === userPlayedFixture.id
+          ? userPlayedFixture
+          : quickSimFixture(f, nextWorld);
+
+      // Apply stamina loss to participating clubs & XP to user player in preseason
+      const updatedPlayers = { ...nextWorld.players };
+      for (const cid of [done.homeClubId, done.awayClubId]) {
+        const clubObj = nextWorld.clubs[cid];
+        if (!clubObj) continue;
+        for (const pid of clubObj.playerIds) {
+          const p = updatedPlayers[pid];
+          if (!p) continue;
+          if (p.isUser) {
+            const isInjured = (nextWorld.career.injuredWeeks ?? 0) > 0;
+            const isSuspended = (nextWorld.career.suspendedMatches ?? 0) > 0;
+            if (!isInjured && !isSuspended) {
+              const playedLive = Boolean(userPlayedFixture && f.id === userPlayedFixture.id && userPerf);
+              const postStam =
+                playedLive && userPerf
+                  ? clamp(Math.round(userPerf.stamina), 15, 100)
+                  : clamp((p.stamina ?? 100) - randInt(22, 32), 25, 100);
+              updatedPlayers[pid] = { ...p, stamina: postStam };
+
+              if (nextWorld.mode !== 'MANAGER') {
+                const rating = playedLive && userPerf ? userPerf.rating : randInt(63, 77) / 10;
+                const goals = playedLive && userPerf ? userPerf.goals : 0;
+                const assists = playedLive && userPerf ? userPerf.assists : 0;
+                const xpGain = Math.round(
+                  (14 + rating * 3.5 + goals * 14 + assists * 10) * (p.developmentRate ?? 1.0)
+                );
+                let newXp = nextWorld.career.xp + xpGain;
+                let newSkillPoints = nextWorld.career.skillPoints;
+                let newXpToNext = nextWorld.career.xpToNext;
+                while (newXp >= newXpToNext) {
+                  newXp -= newXpToNext;
+                  newSkillPoints += 1;
+                  newXpToNext = Math.round(newXpToNext * 1.15);
+                }
+                nextWorld.career = {
+                  ...nextWorld.career,
+                  xp: newXp,
+                  skillPoints: newSkillPoints,
+                  xpToNext: newXpToNext,
+                };
+              }
+            }
+          } else {
+            updatedPlayers[pid] = {
+              ...p,
+              stamina: clamp((p.stamina ?? 100) - randInt(14, 24), 25, 100),
+            };
+          }
+        }
+      }
+      nextWorld.players = updatedPlayers;
+      return done;
     });
 
     // Award Preseason Tournament winner after all 3 matchdays (8 clubs, best table score)
