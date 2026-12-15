@@ -32,6 +32,7 @@ import {
   getActiveSlot,
   getAllSaveSlotSummaries,
   loadSlotWorld,
+  loadSlotWorldAsync,
   migrateLegacySaveIfNeeded,
   saveSlotWorld,
   setActiveSlotStorage,
@@ -111,6 +112,7 @@ migrateLegacySaveIfNeeded();
 function AppInner() {
   const [activeSlot, setActiveSlot] = useState<SaveSlotId>(() => getActiveSlot());
   const [world, setWorld] = useState<WorldState | null>(() => loadSlotWorld(getActiveSlot()));
+  const [hydratingSave, setHydratingSave] = useState<boolean>(() => !loadSlotWorld(getActiveSlot()));
   const [showWizard, setShowWizard] = useState<boolean>(() => !loadSlotWorld(getActiveSlot()));
   const [slotSummaries, setSlotSummaries] = useState<Record<SaveSlotId, SaveSlotSummary | null>>(() =>
     getAllSaveSlotSummaries()
@@ -137,6 +139,22 @@ function AppInner() {
   };
 
   useEffect(() => {
+    let cancelled = false;
+    if (world) return;
+    loadSlotWorldAsync(activeSlot).then((loaded) => {
+      if (cancelled) return;
+      if (loaded) {
+        setWorld(loaded);
+        setShowWizard(false);
+      }
+      setHydratingSave(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSlot, world]);
+
+  useEffect(() => {
     if (!world) return;
     const saveNow = () => {
       saveSlotWorld(activeSlot, world);
@@ -147,8 +165,8 @@ function AppInner() {
     return () => window.removeEventListener('beforeunload', saveNow);
   }, [world, activeSlot]);
 
-  const handleContinueSlot = (slot: SaveSlotId) => {
-    const loaded = loadSlotWorld(slot);
+  const handleContinueSlot = async (slot: SaveSlotId) => {
+    const loaded = await loadSlotWorldAsync(slot);
     if (!loaded) return;
     setActiveSlot(slot);
     setActiveSlotStorage(slot);
@@ -177,6 +195,14 @@ function AppInner() {
     setActiveTab('HUB');
     setShowWizard(false);
   };
+
+  if (hydratingSave) {
+    return (
+      <div className="min-h-screen bg-[#060913] text-slate-300 flex items-center justify-center text-sm font-bold">
+        Loading saved career...
+      </div>
+    );
+  }
 
   if (showWizard || !world) {
     return (
